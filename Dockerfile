@@ -1,5 +1,5 @@
-# openjdk 22
-FROM azul/zulu-openjdk:22-jre
+# OpenJDK 25 LTS
+FROM eclipse-temurin:25-jre-noble
 
 MAINTAINER opsli.com
 LABEL description=OPSLI-快速开发平台

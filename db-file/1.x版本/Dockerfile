@@ -1,4 +1,5 @@
-FROM mysql:8.0.19
+ARG MYSQL_VERSION=8.0.46
+FROM mysql:${MYSQL_VERSION}
 
 MAINTAINER opsli.com
 LABEL version=V1.3.3

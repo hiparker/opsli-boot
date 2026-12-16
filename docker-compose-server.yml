@@ -1,8 +1,10 @@
-version: '3.3'
 services:
   # 构建 MySQL数据库 这里不指定数据库文件 防止误操作 等隐患问题
   opsli-boot-mysql:
-    build: ./db-file/2.0版本
+    build:
+      context: ./db-file/2.0版本
+      args:
+        MYSQL_VERSION: ${OPSLI_MYSQL_VERSION:-8.0.46}
     image: opsli-boot-mysql
     restart: always
     environment:
@@ -18,7 +20,6 @@ services:
       --explicit_defaults_for_timestamp=true
       --lower_case_table_names=1
       --max_allowed_packet=128M
-      --default-authentication-plugin=caching_sha2_password
     volumes:
       - /var/mysql/data:/var/lib/mysql #挂载 MySQL数据
     ports:
@@ -26,7 +27,7 @@ services:
 
   # 构建 Redis
   opsli-boot-redis:
-    image: redis:6.2.3
+    image: redis:6.2.24
     restart: always
     container_name: opsli-boot-redis
     environment:
