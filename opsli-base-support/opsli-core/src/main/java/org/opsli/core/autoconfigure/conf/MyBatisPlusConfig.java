@@ -17,12 +17,14 @@ package org.opsli.core.autoconfigure.conf;
 
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
-import lombok.extern.slf4j.Slf4j;
-import org.apache.ibatis.session.SqlSessionFactory;
-import org.opsli.core.filters.interceptor.MybatisAutoFillInterceptor;
+import com.github.pagehelper.PageInterceptor;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
+
+import java.util.Properties;
 
 
 /**
@@ -31,7 +33,6 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
  * @author Pace
  * @date 2020-09-15
  */
-@Slf4j
 @EnableTransactionManagement
 @Configuration
 public class MyBatisPlusConfig {
@@ -41,9 +42,6 @@ public class MyBatisPlusConfig {
 	 */
 	@Bean
 	public MybatisPlusInterceptor mybatisPlusInterceptor() {
-		// 关闭 pagehelper 输出banner
-		System.setProperty("pagehelper.banner", "false");
-
 		MybatisPlusInterceptor mybatisPlusInterceptor = new MybatisPlusInterceptor();
 
 		// 乐观锁
@@ -55,17 +53,13 @@ public class MyBatisPlusConfig {
 		return mybatisPlusInterceptor;
 	}
 
-	/**
-	 * Mybatis 拦截器
-	 * @param sqlSessionFactory sqlSessionFactory
-	 * @return String
-	 */
+	// 由 MyBatis-Plus 统一注册插件，避免引入第二套 SqlSessionFactory 自动配置
 	@Bean
-	public String myInterceptor(SqlSessionFactory sqlSessionFactory) {
-		sqlSessionFactory.getConfiguration().addInterceptor(new MybatisAutoFillInterceptor());
-		return "interceptor";
+	public PageInterceptor pageInterceptor(Environment environment) {
+		System.setProperty("pagehelper.banner", "false");
+		PageInterceptor interceptor = new PageInterceptor();
+		interceptor.setProperties(Binder.get(environment).bind("pagehelper", Properties.class)
+				.orElseGet(Properties::new));
+		return interceptor;
 	}
-
-
-
 }

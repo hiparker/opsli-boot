@@ -23,16 +23,17 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.toolkit.ReflectionKit;
 import com.baomidou.mybatisplus.core.toolkit.reflect.SpringReflectionHelper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.github.pagehelper.PageInfo;
 import com.google.common.collect.Lists;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.opsli.api.base.warpper.ApiWrapper;
+import org.opsli.common.exception.ServiceException;
 import org.opsli.common.utils.WrapperUtil;
 import org.opsli.core.base.entity.BaseEntity;
 import org.opsli.core.base.service.base.BaseService;
 import org.opsli.core.base.service.interfaces.CrudServiceInterface;
+import org.opsli.core.msg.CoreMsg;
 import org.opsli.core.persistence.Page;
 import org.opsli.core.persistence.querybuilder.GenQueryBuilder;
 import org.opsli.core.persistence.querybuilder.QueryBuilder;
@@ -149,11 +150,12 @@ public abstract class CrudServiceImpl<M extends BaseMapper<T>, T extends BaseEnt
         }
 
         T entity = transformM2T(model);
-        boolean ret = super.updateById(entity);
-        if(ret){
-            return transformT2M(entity);
+        // 调用方可能忽略返回值，版本冲突必须抛出异常才能回滚同一事务内的关联修改
+        if (!super.updateById(entity)) {
+            throw new ServiceException(model.getVersion() == null
+                    ? CoreMsg.SQL_EXCEPTION_UPDATE : CoreMsg.SQL_EXCEPTION_UPDATE_CONFLICT);
         }
-        return null;
+        return transformT2M(entity);
     }
 
     @Override

@@ -27,11 +27,12 @@ public enum CoreMsg implements BaseMsg {
 
     /** SQL */
     SQL_EXCEPTION_UPDATE(10100,"更新数据失败，是否刷新页面重试？"),
+    SQL_EXCEPTION_UPDATE_CONFLICT(10107,"数据已被修改或删除，请刷新后重试"),
     SQL_EXCEPTION_INSERT(10100,"新增数据失败，是否刷新页面重试？"),
     SQL_EXCEPTION_DELETE(10100,"删除数据失败，是否刷新页面重试？"),
     SQL_EXCEPTION_INTEGRITY_CONSTRAINT_VIOLATION(10105,"数据主键冲突或者已有该数据！"),
     SQL_EXCEPTION_NOT_HAVE_DEFAULT_VALUE(10106,"数据异常：{} 字段没有默认值！"),
-    SQL_EXCEPTION_UNKNOWN(10106,"数据异常：未知异常，请联系系统管理员 {}"),
+    SQL_EXCEPTION_UNKNOWN(10106,"数据异常：未知异常，请联系系统管理员"),
 
     /**
      * Redis

@@ -15,7 +15,7 @@
  */
 package org.opsli.core.base.service.interfaces;
 
-import com.baomidou.mybatisplus.extension.service.IService;
+import com.baomidou.mybatisplus.spring.service.IService;
 
 /**
  * 基础服务接口

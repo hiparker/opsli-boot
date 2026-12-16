@@ -28,6 +28,8 @@ import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.alibaba.excel.support.ExcelTypeEnum;
+import com.alibaba.excel.context.AnalysisContext;
+import org.mybatis.spring.SqlSessionTemplate;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.google.common.collect.Maps;
 import com.google.common.collect.Sets;
@@ -60,6 +62,8 @@ import org.opsli.plugins.excel.exception.ExcelPluginException;
 import org.opsli.plugins.excel.listener.BatchExcelListener;
 import org.opsli.plugins.redis.RedisPlugin;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -73,6 +77,7 @@ import java.io.Serial;
 import java.io.Serializable;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
@@ -100,6 +105,12 @@ public abstract class BaseRestController <T extends BaseEntity, E extends ApiWra
     @Autowired
     private RedisPlugin redisPlugin;
 
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    @Autowired
+    private SqlSessionTemplate sqlSession;
+
     /**
      * 默认 直接设置 传入数据的
      * 根据id 从缓存 直接查询 数据对象
@@ -124,9 +135,12 @@ public abstract class BaseRestController <T extends BaseEntity, E extends ApiWra
         // 计时器
         TimeInterval timer = DateUtil.timer();
         Iterator<String> itr = request.getFileNames();
+        if (!itr.hasNext()) {
+            return ResultWrapper.getCustomResultWrapper(CoreMsg.EXCEL_FILE_NULL);
+        }
         String uploadedFile = itr.next();
         List<MultipartFile> files = request.getFiles(uploadedFile);
-        if (CollUtil.isEmpty(files)) {
+        if (CollUtil.isEmpty(files) || files.getFirst().isEmpty()) {
             // 请选择文件
             return ResultWrapper.getCustomResultWrapper(CoreMsg.EXCEL_FILE_NULL);
         }
@@ -136,24 +150,7 @@ public abstract class BaseRestController <T extends BaseEntity, E extends ApiWra
             UserModel user = UserUtil.getUser();
             Date currDate = DateUtil.date();
 
-            // 导入优化为 监听器 模式 超过一定阈值直接释放资源 防止导入数据导致系统 OOM
-            ExcelUtil.getInstance().readExcelByListener(files.get(0), IService.getModelClass(), new BatchExcelListener<E>() {
-                @Override
-                public void saveData(List<E> dataList) {
-                    // 处理字典数据
-                    List<E> disposeData = ExcelUtil.getInstance().handleDatas(dataList, IService.getModelClass(), ExcelOperate.READ);
-                    // 手动赋值 必要数据 防止频繁开启Redis网络IO
-                    for (E model : disposeData) {
-                        model.setIzManual(true);
-                        model.setCreateBy(user.getId());
-                        model.setUpdateBy(user.getId());
-                        model.setCreateTime(currDate);
-                        model.setUpdateTime(currDate);
-                    }
-                    // 数据库插入数据
-                    IService.insertBatch(disposeData);
-                }
-            });
+            importFile(files.getFirst(), importType(), user, currDate);
 
             // 花费毫秒数
             long timerCount = timer.interval();
@@ -176,6 +173,46 @@ public abstract class BaseRestController <T extends BaseEntity, E extends ApiWra
         // 记录导出日志
         log.info(msgInfo);
         return resultVo;
+    }
+
+    protected Class<? extends E> importType() {
+        return IService.getModelClass();
+    }
+
+    protected void saveImportBatch(List<E> batch, List<Integer> rowNumbers) {
+        if (!IService.insertBatch(batch)) {
+            throw new ServiceException(CoreMsg.SQL_EXCEPTION_INSERT);
+        }
+    }
+
+    protected <R extends E> void importFile(MultipartFile file, Class<R> type, UserModel user, Date now) {
+        // 分批读取控制内存，文件内所有写入共同提交，异常在事务外转换为响应
+        new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+                ExcelUtil.getInstance().readExcelByListener(file, type, new BatchExcelListener<R>() {
+                    private int imported;
+
+                    @Override
+                    public void saveData(List<R> rows) {
+                        var models = ExcelUtil.getInstance().handleDatas(rows, type, ExcelOperate.READ);
+                        for (E model : models) {
+                            model.setIzManual(true);
+                            model.setCreateBy(user.getId());
+                            model.setUpdateBy(user.getId());
+                            model.setCreateTime(now);
+                            model.setUpdateTime(now);
+                        }
+                        saveImportBatch(new ArrayList<>(models), rowNumbers());
+                        imported += rows.size();
+                    }
+
+                    @Override
+                    public void doAfterAllAnalysed(AnalysisContext context) {
+                        super.doAfterAllAnalysed(context);
+                        if (imported == 0) {
+                            throw new ExcelPluginException(CoreMsg.EXCEL_IMPORT_NO);
+                        }
+                    }
+                }));
     }
 
     /**
@@ -255,7 +292,6 @@ public abstract class BaseRestController <T extends BaseEntity, E extends ApiWra
         // 主题名称
         String subName = cache.getSubName();
 
-        List<E> modelList = null;
 
         // 如果导出Excel 需要查询数据
         if(ExcelExportCache.EXCEL_EXPORT.equals(cache.getType())){
@@ -268,23 +304,48 @@ public abstract class BaseRestController <T extends BaseEntity, E extends ApiWra
                 parameterMap.put(k, parameters);
             });
 
-            QueryBuilder<T> queryBuilder = new WebQueryBuilder<>(IService.getEntityClass(), parameterMap);
-            QueryWrapper<T> queryWrapper = queryBuilder.build();
-
-            List<T> entityList = IService.findList(queryWrapper);
-            // 转化类型
-            modelList = WrapperUtil.transformInstance(entityList, IService.getModelClass());
-
+            ExcelUtil.getInstance().writeBatches(response, subName, IService.getModelClass(),
+                    write -> exportRows(parameterMap, write));
+        } else {
+            ExcelUtil.getInstance().writeExcel(response, null, subName, "sheet", importType(), ExcelTypeEnum.XLSX);
         }
-
-        // 导出Excel
-        ExcelUtil.getInstance().writeExcel(
-                response, modelList, subName,"sheet", IService.getModelClass() ,ExcelTypeEnum.XLSX);
 
         // 删除凭证
         redisPlugin.del(certificateCacheKeyTmp);
     }
 
+
+    // 保留请求排序和业务过滤。相同排序值按主键稳定分页，所有批次读取同一快照
+    protected void exportRows(Map<String, String[]> parameters, Consumer<List<E>> write) {
+        var tx = new TransactionTemplate(transactionManager);
+        tx.setReadOnly(true);
+        tx.setIsolationLevel(TransactionTemplate.ISOLATION_REPEATABLE_READ);
+        tx.executeWithoutResult(status -> {
+            final int size = 1000;
+            Integer limit = globalProperties.getExcel().getExportMaxCount();
+            for (long offset = 0; ; offset += size) {
+                QueryWrapper<T> query = new WebQueryBuilder<T>(IService.getEntityClass(), parameters).build();
+                query.orderByAsc("id").last("LIMIT " + size + " OFFSET " + offset);
+                List<T> rows = IService.findList(query);
+                if (limit != null && limit >= 0 && offset + rows.size() > limit) {
+                    throw new ExcelPluginException(CoreMsg.EXCEL_HANDLE_MAX.getCode(),
+                            StrUtil.format(CoreMsg.EXCEL_HANDLE_MAX.getMessage(), offset + rows.size(), limit));
+                }
+                if (offset == 0 || !rows.isEmpty()) {
+                    var models = WrapperUtil.transformInstance(rows, IService.getModelClass());
+                    if (models.size() != rows.size() || models.contains(null)) {
+                        throw new ExcelPluginException(CoreMsg.EXCEL_EXPORT_ERROR.getCode(), "导出数据转换失败");
+                    }
+                    write.accept(models);
+                }
+                // 同一事务的一级缓存不能保留之前各页的实体
+                sqlSession.clearCache();
+                if (rows.size() < size) {
+                    break;
+                }
+            }
+        });
+    }
 
     /**
      * 演示模式

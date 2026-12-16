@@ -44,6 +44,8 @@ import org.springframework.core.annotation.Order;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 import static org.opsli.common.constants.OrderConstants.UTIL_ORDER;
@@ -585,6 +587,26 @@ public class UserUtil {
                 cacheKeyByUserId, cacheKeyByUsername, cacheKeyByMobile, cacheKeyByEmail);
     }
 
+
+    /** 一次角色授权变更涉及的六类缓存按用户分批清理 */
+    public static void refreshRoleAssignments(List<String> userIds) {
+        if (CollUtil.isEmpty(userIds)) {
+            return;
+        }
+        ThrowExceptionUtil.isThrowException(!IS_INIT, CoreMsg.OTHER_EXCEPTION_UTILS_INIT);
+        var prefixes = List.of(RedisConstants.PREFIX_USER_ID_AND_ROLES, RedisConstants.PREFIX_USER_ID_PERMISSIONS,
+                RedisConstants.PREFIX_USER_ID_MENUS, RedisConstants.PREFIX_USER_ID_ORGS,
+                RedisConstants.PREFIX_USER_ID_DEF_ROLE, RedisConstants.PREFIX_USER_ID_DEF_ORG);
+        for (var users : ListUtil.partition(new ArrayList<>(new LinkedHashSet<>(userIds)), 100)) {
+            var keys = new ArrayList<String>(users.size() * prefixes.size());
+            for (String id : users) {
+                for (String prefix : prefixes) {
+                    keys.add(CacheUtil.formatKey(prefix + id));
+                }
+            }
+            SecurityCache.remove(redisTemplate, keys.toArray(String[]::new));
+        }
+    }
 
     /**
      * 刷新用户角色 - 删就完了

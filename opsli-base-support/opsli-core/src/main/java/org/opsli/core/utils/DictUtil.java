@@ -231,11 +231,6 @@ public class DictUtil {
         ThrowExceptionUtil.isThrowException(!IS_INIT,
                 CoreMsg.OTHER_EXCEPTION_UTILS_INIT);
 
-        List<DictWrapper> dictWrapperList = DictUtil.getDictList(typeCode);
-        if(CollUtil.isEmpty(dictWrapperList)){
-            return true;
-        }
-
         // 缓存Key
         String cacheKeyByValue = CacheUtil.formatKey(
                 RedisConstants.PREFIX_DICT_VALUE + typeCode);

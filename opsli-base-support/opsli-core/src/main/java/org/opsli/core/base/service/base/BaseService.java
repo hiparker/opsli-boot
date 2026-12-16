@@ -16,7 +16,7 @@
 package org.opsli.core.base.service.base;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import org.opsli.core.base.entity.BaseEntity;
 import org.opsli.core.base.service.interfaces.BaseServiceInterface;
 

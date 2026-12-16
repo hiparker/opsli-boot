@@ -24,6 +24,10 @@ import com.google.common.cache.CacheBuilder;
 import com.google.common.util.concurrent.Striped;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.opsli.common.exception.ServiceException;
+import org.opsli.core.msg.CoreMsg;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -73,16 +77,20 @@ public final class SecurityCache {
 				.expireAfterWrite(DEFAULT_CACHE_TIME, TimeUnit.MINUTES).build();
 	}
 
-	/**
-	 * 获得缓存
-	 * @param redisTemplate redisTemplate
-	 * @param key 主键
-	 * @param callbackSource 原数据回调
-	 * @return Object
-	 */
-	public static Object get(
-			final RedisTemplate<String, Object> redisTemplate,
-			final String key, final Function<String, Object> callbackSource) {
+    private static void acquire(Lock lock) {
+        try {
+            if (!lock.tryLock(DEFAULT_LOCK_TIME, TimeUnit.SECONDS)) {
+                throw new ServiceException(CoreMsg.CACHE_PUNCTURE_EXCEPTION);
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new ServiceException(CoreMsg.CACHE_PUNCTURE_EXCEPTION, ex);
+        }
+    }
+
+    public static Object get(
+            final RedisTemplate<String, Object> redisTemplate,
+            final String key, final Function<String, Object> callbackSource) {
 		return get(redisTemplate, key, callbackSource, false);
 	}
 	/**
@@ -115,38 +123,32 @@ public final class SecurityCache {
 		// 开启本地锁
 		@SuppressWarnings("UnstableApiUsage")
 		Lock lock = STRIPED.get(key);
+		acquire(lock);
 		try {
-			// 尝试获得锁
-			if(lock.tryLock(DEFAULT_LOCK_TIME, TimeUnit.SECONDS)){
-				// 先判断本地缓存是否存在 默认为存在（类似于伪布隆过滤）
-				if(isNonExist(key)){
-					return null;
-				}
-
-				// 梅开二度 如果查到后 直接返回
-				cache = getCacheObject(redisTemplate, key);
-				// 如果缓存不为空 则直接返回
-				if(null != cache){
-					return cache;
-				}
-
-				// 如果这时候还没有 则查询源数据
-				cache = callbackSource.apply(key);
-				if(null == cache){
-					// 存储缓存状态
-					LFU_NULL_CACHE.put(key, CacheStatus.NOT_EXIST);
-					return null;
-				}
-
-				// 存入 Redis缓存
-				put(redisTemplate, key, cache, isEden);
+			// 先判断本地缓存是否存在 默认为存在（类似于伪布隆过滤）
+			if(isNonExist(key)){
+				return null;
 			}
-		}catch (Exception e){
-			log.error(e.getMessage(), e);
-		}finally {
-			try {
-				lock.unlock();
-			}catch (Exception ignored){}
+
+			// 梅开二度 如果查到后 直接返回
+			cache = getCacheObject(redisTemplate, key);
+			// 如果缓存不为空 则直接返回
+			if(null != cache){
+				return cache;
+			}
+
+			// 如果这时候还没有 则查询源数据
+			cache = callbackSource.apply(key);
+			if(null == cache){
+				// 存储缓存状态
+				LFU_NULL_CACHE.put(key, CacheStatus.NOT_EXIST);
+				return null;
+			}
+
+			// 存入 Redis缓存
+			put(redisTemplate, key, cache, isEden);
+		} finally {
+			lock.unlock();
 		}
 		return cache;
 	}
@@ -180,37 +182,31 @@ public final class SecurityCache {
 		// 开启本地锁
 		@SuppressWarnings("UnstableApiUsage")
 		Lock lock = STRIPED.get(key);
+		acquire(lock);
 		try {
-			// 尝试获得锁
-			if(lock.tryLock(DEFAULT_LOCK_TIME, TimeUnit.SECONDS)){
-				// 先判断本地缓存是否存在 默认为存在（类似于伪布隆过滤）
-				if(isNonExist(key)){
-					return null;
-				}
-				// 梅开二度 如果查到后 直接返回
-				cache = getCacheObject(redisTemplate, key);
-				// 如果缓存不为空 则直接返回
-				if(null != cache){
-					return cache;
-				}
-
-				// 如果这时候还没有 则查询源数据
-				cache = callbackSource.apply(key);
-				if(null == cache){
-					// 存储缓存状态
-					LFU_NULL_CACHE.put(key, CacheStatus.NOT_EXIST);
-					return null;
-				}
-
-				// 存入 Redis缓存
-				put(redisTemplate, key, cache, ttl);
+			// 先判断本地缓存是否存在 默认为存在（类似于伪布隆过滤）
+			if(isNonExist(key)){
+				return null;
 			}
-		}catch (Exception e){
-			log.error(e.getMessage(), e);
-		}finally {
-			try {
-				lock.unlock();
-			}catch (Exception ignored){}
+			// 梅开二度 如果查到后 直接返回
+			cache = getCacheObject(redisTemplate, key);
+			// 如果缓存不为空 则直接返回
+			if(null != cache){
+				return cache;
+			}
+
+			// 如果这时候还没有 则查询源数据
+			cache = callbackSource.apply(key);
+			if(null == cache){
+				// 存储缓存状态
+				LFU_NULL_CACHE.put(key, CacheStatus.NOT_EXIST);
+				return null;
+			}
+
+			// 存入 Redis缓存
+			put(redisTemplate, key, cache, ttl);
+		} finally {
+			lock.unlock();
 		}
 		return cache;
 	}
@@ -329,38 +325,32 @@ public final class SecurityCache {
 		// 开启本地锁
 		@SuppressWarnings("UnstableApiUsage")
 		Lock lock = STRIPED.get(tempKey);
+		acquire(lock);
 		try {
-			// 尝试获得锁
-			if(lock.tryLock(DEFAULT_LOCK_TIME, TimeUnit.SECONDS)){
-				// 先判断本地缓存是否存在 默认为存在（类似于伪布隆过滤）
-				if(isNonExist(tempKey)){
-					return null;
-				}
-
-				// 梅开二度 如果查到后 直接返回
-				cache = getHashCacheObject(redisTemplate, key, field);
-				// 如果缓存不为空 则直接返回
-				if(null != cache){
-					return cache;
-				}
-
-				// 如果这时候还没有 则查询源数据
-				cache = callbackSource.apply(null);
-				if(null == cache){
-					// 存储缓存状态
-					LFU_NULL_CACHE.put(tempKey, CacheStatus.NOT_EXIST);
-					return null;
-				}
-
-				// 存入 Redis缓存
-				hPut(redisTemplate, key, field, cache);
+			// 先判断本地缓存是否存在 默认为存在（类似于伪布隆过滤）
+			if(isNonExist(tempKey)){
+				return null;
 			}
-		}catch (Exception e){
-			log.error(e.getMessage(), e);
-		}finally {
-			try {
-				lock.unlock();
-			}catch (Exception ignored){}
+
+			// 梅开二度 如果查到后 直接返回
+			cache = getHashCacheObject(redisTemplate, key, field);
+			// 如果缓存不为空 则直接返回
+			if(null != cache){
+				return cache;
+			}
+
+			// 如果这时候还没有 则查询源数据
+			cache = callbackSource.apply(null);
+			if(null == cache){
+				// 存储缓存状态
+				LFU_NULL_CACHE.put(tempKey, CacheStatus.NOT_EXIST);
+				return null;
+			}
+
+			// 存入 Redis缓存
+			hPut(redisTemplate, key, field, cache);
+		} finally {
+			lock.unlock();
 		}
 		return cache;
 	}
@@ -398,38 +388,32 @@ public final class SecurityCache {
 		// 开启本地锁
 		@SuppressWarnings("UnstableApiUsage")
 		Lock lock = STRIPED.get(key);
+		acquire(lock);
 		try {
-			// 尝试获得锁
-			if(lock.tryLock(DEFAULT_LOCK_TIME, TimeUnit.SECONDS)){
-				// 先判断本地缓存是否存在 默认为存在（类似于伪布隆过滤）
-				if(isNonExist(key)){
-					return null;
-				}
-
-				// 梅开二度 如果查到后 直接返回
-				cache = getAllHashCacheObject(redisTemplate, key, null);
-				// 如果缓存不为空 则直接返回
-				if(null != cache){
-					return cache;
-				}
-
-				// 如果这时候还没有 则查询源数据
-				cache = callbackSource.apply(null);
-				if(null == cache){
-					// 存储缓存状态
-					LFU_NULL_CACHE.put(key, CacheStatus.NOT_EXIST);
-					return null;
-				}
-
-				// 存入 Redis缓存
-				hAllPut(redisTemplate, key, cache);
+			// 先判断本地缓存是否存在 默认为存在（类似于伪布隆过滤）
+			if(isNonExist(key)){
+				return null;
 			}
-		}catch (Exception e){
-			log.error(e.getMessage(), e);
-		}finally {
-			try {
-				lock.unlock();
-			}catch (Exception ignored){}
+
+			// 梅开二度 如果查到后 直接返回
+			cache = getAllHashCacheObject(redisTemplate, key, null);
+			// 如果缓存不为空 则直接返回
+			if(null != cache){
+				return cache;
+			}
+
+			// 如果这时候还没有 则查询源数据
+			cache = callbackSource.apply(null);
+			if(null == cache){
+				// 存储缓存状态
+				LFU_NULL_CACHE.put(key, CacheStatus.NOT_EXIST);
+				return null;
+			}
+
+			// 存入 Redis缓存
+			hAllPut(redisTemplate, key, cache);
+		} finally {
+			lock.unlock();
 		}
 		return cache;
 	}
@@ -467,38 +451,32 @@ public final class SecurityCache {
 		// 开启本地锁
 		@SuppressWarnings("UnstableApiUsage")
 		Lock lock = STRIPED.get(key);
+		acquire(lock);
 		try {
-			// 尝试获得锁
-			if(lock.tryLock(DEFAULT_LOCK_TIME, TimeUnit.SECONDS)){
-				// 先判断本地缓存是否存在 默认为存在（类似于伪布隆过滤）
-				if(isNonExist(key)){
-					return null;
-				}
-
-				// 梅开二度 如果查到后 直接返回
-				cache = getAllHashCacheObject(redisTemplate, key, callbackSourceCount);
-				// 如果缓存不为空 则直接返回
-				if(null != cache){
-					return cache;
-				}
-
-				// 如果这时候还没有 则查询源数据
-				cache = callbackSource.apply(null);
-				if(null == cache){
-					// 存储缓存状态
-					LFU_NULL_CACHE.put(key, CacheStatus.NOT_EXIST);
-					return null;
-				}
-
-				// 存入 Redis缓存
-				hAllPut(redisTemplate, key, cache);
+			// 先判断本地缓存是否存在 默认为存在（类似于伪布隆过滤）
+			if(isNonExist(key)){
+				return null;
 			}
-		}catch (Exception e){
-			log.error(e.getMessage(), e);
-		}finally {
-			try {
-				lock.unlock();
-			}catch (Exception ignored){}
+
+			// 梅开二度 如果查到后 直接返回
+			cache = getAllHashCacheObject(redisTemplate, key, callbackSourceCount);
+			// 如果缓存不为空 则直接返回
+			if(null != cache){
+				return cache;
+			}
+
+			// 如果这时候还没有 则查询源数据
+			cache = callbackSource.apply(null);
+			if(null == cache){
+				// 存储缓存状态
+				LFU_NULL_CACHE.put(key, CacheStatus.NOT_EXIST);
+				return null;
+			}
+
+			// 存入 Redis缓存
+			hAllPut(redisTemplate, key, cache);
+		} finally {
+			lock.unlock();
 		}
 		return cache;
 	}
@@ -595,18 +573,14 @@ public final class SecurityCache {
 
 		final String tempKey = key + "_" + field;
 
-		// 清除本地记录
-		LFU_NULL_CACHE.invalidate(tempKey);
-
-		// 判断是否存在
-		boolean isExist = Boolean.TRUE.equals(redisTemplate.opsForHash().hasKey(key, field));
-		if(!isExist){
-			// 如果不存在 直接返回删除成功
-			return true;
-		}
-
-		// 清除缓存
-		return 0 != redisTemplate.opsForHash().delete(key, field);
+        String hash = StrUtil.addPrefixIfNot(key, CACHE_PREFIX_HASH);
+        Runnable invalidate = () -> {
+            LFU_NULL_CACHE.invalidate(tempKey);
+            redisTemplate.opsForHash().delete(hash, field);
+        };
+        invalidate.run();
+        repeatAfterCommit(invalidate);
+        return true;
 	}
 
 
@@ -624,23 +598,47 @@ public final class SecurityCache {
 
 		List<String> removeKeyList = new ArrayList<>();
 		for (String key : keys) {
-			// 清除本地记录
-			LFU_NULL_CACHE.invalidate(key);
-
 			removeKeyList.add(StrUtil.addPrefixIfNot(key, CACHE_PREFIX_KV));
 			removeKeyList.add(StrUtil.addPrefixIfNot(key, CACHE_PREFIX_HASH));
 		}
 
 		// 清除缓存
-		redisTemplate.delete(removeKeyList);
+        Runnable invalidate = () -> {
+            for (String key : keys) {
+                LFU_NULL_CACHE.invalidate(key);
+            }
+            redisTemplate.delete(removeKeyList);
+        };
+        invalidate.run();
+        repeatAfterCommit(invalidate);
 		return true;
 	}
 
 
-	// =================================================================================================================
+    // 保留首次失效失败时回滚的语义，提交后再清理事务期间被回填的旧值
+    private static void repeatAfterCommit(Runnable invalidate) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()
+                || !TransactionSynchronizationManager.isActualTransactionActive()) {
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override public void afterCommit() {
+                try {
+                    invalidate.run();
+                } catch (RuntimeException first) {
+                    log.warn("提交后缓存失效失败，重试一次", first);
+                    try {
+                        invalidate.run();
+                    } catch (RuntimeException retry) {
+                        log.error("数据库已提交，缓存失效重试失败", retry);
+                    }
+                }
+            }
+        });
+    }
 
-	/**
-	 * 从Redis 直接获得缓存
+    /**
+     * 从Redis 直接获得缓存
 	 * @param redisTemplate redisTemplate
 	 * @param key Key
 	 * @return Object

@@ -82,15 +82,14 @@ public enum ValidatorMsg implements BaseMsg {
     private static final String PREFIX = "参数验证错误: ";
     private final int code;
     private final String message;
-    private String fieldName;
 
     ValidatorMsg(int code, String message){
         this.code = code;
         this.message = message;
     }
 
-    public void setFieldName(String fieldName) {
-        this.fieldName = fieldName;
+    public String messageFor(String fieldName) {
+        return PREFIX + fieldName + "，" + message;
     }
 
     @Override
@@ -100,6 +99,6 @@ public enum ValidatorMsg implements BaseMsg {
 
     @Override
     public String getMessage() {
-        return PREFIX + this.fieldName + "，" + this.message;
+        return PREFIX + message;
     }
 }

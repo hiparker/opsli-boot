@@ -19,7 +19,6 @@ import org.opsli.core.filters.interceptor.crypto.ObjectProcessor;
 import org.springframework.stereotype.Component;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.*;
 
 /**
@@ -54,18 +53,11 @@ public class MybatisCryptoInterceptor implements Interceptor {
      */
     @Override
     public Object intercept(Invocation invocation) throws Throwable {
-        try {
-            Method method = invocation.getMethod();
-            return switch (method.getName()) {
-                case "update" -> updateHandle(invocation);
-                case "query" -> selectHandle(invocation);
-                default -> invocation.proceed();
-            };
-        } catch (Exception e) {
-            log.error("MybatisCryptoInterceptor intercept error", e);
-            // 出现异常时继续执行原方法，避免中断业务流程
-            return invocation.proceed();
-        }
+        return switch (invocation.getMethod().getName()) {
+            case "update" -> updateHandle(invocation);
+            case "query" -> selectHandle(invocation);
+            default -> invocation.proceed();
+        };
     }
 
     /**

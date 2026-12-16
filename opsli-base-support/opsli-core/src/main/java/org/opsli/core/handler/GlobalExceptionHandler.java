@@ -17,7 +17,6 @@ package org.opsli.core.handler;
 
 import cn.hutool.core.text.StrFormatter;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.StringUtils;
 import org.opsli.api.base.result.ResultWrapper;
 import org.opsli.common.exception.*;
 import org.opsli.core.msg.CoreMsg;
@@ -25,6 +24,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.regex.Pattern;
 import java.sql.SQLException;
 import java.sql.SQLIntegrityConstraintViolationException;
 
@@ -41,7 +41,8 @@ import static org.opsli.common.constants.OrderConstants.EXCEPTION_HANDLER_ORDER;
 @Order(EXCEPTION_HANDLER_ORDER)
 public class GlobalExceptionHandler {
 
-    private static final String SQL_EXCEPTION = "doesn't have a default value";
+    private static final Pattern MISSING_DEFAULT =
+            Pattern.compile("Field '([A-Za-z0-9_]+)' doesn't have a default value");
 
     /*
     算数异常类：ArithmeticException
@@ -147,9 +148,10 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(SQLIntegrityConstraintViolationException.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     @ResponseBody
-    public ResultWrapper<?> sqlIntegrityConstraintViolationException(EmptyException e) {
-        log.error("数据异常：{}",e.getMessage(),e);
-        return ResultWrapper.getCustomResultWrapper(e.getCode(), CoreMsg.SQL_EXCEPTION_INTEGRITY_CONSTRAINT_VIOLATION.getMessage());
+    public ResultWrapper<?> sqlIntegrityConstraintViolationException(SQLIntegrityConstraintViolationException e) {
+        log.warn("数据库约束冲突，SQLState={}，错误码={}", e.getSQLState(), e.getErrorCode());
+        var error = CoreMsg.SQL_EXCEPTION_INTEGRITY_CONSTRAINT_VIOLATION;
+        return ResultWrapper.getCustomResultWrapper(error.getCode(), error.getMessage());
     }
 
     /**
@@ -159,16 +161,15 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     @ResponseBody
     public ResultWrapper<?> sqlException(SQLException e) {
-        //log.error("数据异常：{}",e.getMessage(),e);
-        // 默认值异常
-        if(StringUtils.contains(e.getMessage(),SQL_EXCEPTION)){
-            String field = e.getMessage().replaceAll("Field '","")
-                    .replaceAll("' doesn't have a default value","");
-            String msg = StrFormatter.format(CoreMsg.SQL_EXCEPTION_NOT_HAVE_DEFAULT_VALUE.getMessage(), field);
-            return ResultWrapper.getCustomResultWrapper(CoreMsg.SQL_EXCEPTION_NOT_HAVE_DEFAULT_VALUE.getCode(), msg);
+        log.error("数据库异常，SQLState={}，错误码={}", e.getSQLState(), e.getErrorCode());
+        var field = MISSING_DEFAULT.matcher(e.getMessage() == null ? "" : e.getMessage());
+        if (field.matches()) {
+            var error = CoreMsg.SQL_EXCEPTION_NOT_HAVE_DEFAULT_VALUE;
+            return ResultWrapper.getCustomResultWrapper(error.getCode(),
+                    StrFormatter.format(error.getMessage(), field.group(1)));
         }
-        String msg = StrFormatter.format(CoreMsg.SQL_EXCEPTION_UNKNOWN.getMessage(), e.getMessage());
-        return ResultWrapper.getCustomResultWrapper(CoreMsg.SQL_EXCEPTION_UNKNOWN.getCode(), msg);
+        var error = CoreMsg.SQL_EXCEPTION_UNKNOWN;
+        return ResultWrapper.getCustomResultWrapper(error.getCode(), error.getMessage());
     }
 
 }

@@ -108,17 +108,9 @@ public final class ValidatorUtil {
             return;
         }
 
-        ValidationContext context = VALIDATION_CONTEXT.get();
-        try {
-            context.reset();
-
-            for (Object obj : objects) {
-                if (obj != null) {
-                    verifyInternal(obj, context);
-                }
-            }
-        } finally {
-            context.cleanup();
+        // 每条记录都是独立的根对象，不能把同一批的行数当作嵌套深度
+        for (Object obj : objects) {
+            verify(obj);
         }
     }
 
@@ -249,8 +241,7 @@ public final class ValidatorUtil {
             ValidatorStrategy strategy = VALIDATOR_STRATEGIES.get(type);
             if (strategy != null && !strategy.validate(value)) {
                 ValidatorMsg msg = strategy.getErrorMessage();
-                msg.setFieldName(metadata.fieldName);
-                throw new ServiceException(msg);
+                throw new ServiceException(msg.getCode(), msg.messageFor(metadata.fieldName));
             }
         }
     }
@@ -268,22 +259,19 @@ public final class ValidatorUtil {
         if (value.length() > MAX_STRING_LENGTH) {
             log.warn("字符串长度超过安全限制: {} > {}", value.length(), MAX_STRING_LENGTH);
             ValidatorMsg msg = ValidatorMsg.EXCEPTION_IS_MAX;
-            msg.setFieldName(metadata.fieldName);
-            throw new ServiceException(msg);
+            throw new ServiceException(msg.getCode(), msg.messageFor(metadata.fieldName));
         }
 
         int byteLength = value.getBytes(StandardCharsets.UTF_8).length;
 
         if (metadata.maxLength > 0 && byteLength > metadata.maxLength) {
             ValidatorMsg msg = ValidatorMsg.EXCEPTION_IS_MAX;
-            msg.setFieldName(metadata.fieldName);
-            throw new ServiceException(msg);
+            throw new ServiceException(msg.getCode(), msg.messageFor(metadata.fieldName));
         }
 
         if (metadata.minLength > 0 && byteLength < metadata.minLength) {
             ValidatorMsg msg = ValidatorMsg.EXCEPTION_IS_MIN;
-            msg.setFieldName(metadata.fieldName);
-            throw new ServiceException(msg);
+            throw new ServiceException(msg.getCode(), msg.messageFor(metadata.fieldName));
         }
     }
 
