@@ -37,7 +37,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * ExcelUtil
@@ -160,35 +162,19 @@ public class ExcelPlugin {
      */
     public <T> void readExcelByListener(MultipartFile excel, Class<T>  rowModel, String sheetName,
                                  int headLineNum, BatchExcelListener<T> batchExcelListener) throws ExcelPluginException {
-        if(null == batchExcelListener){
-            return;
+        if (excel == null || excel.isEmpty() || batchExcelListener == null) {
+            throw new ExcelPluginException(ExcelMsg.EXCEPTION_FILE_FORMAT);
         }
-        InputStream inputStream = null;
-        try{
-            if(null != excel){
-                inputStream = excel.getInputStream();
-            }
-        }catch (IOException e){
-            log.error(e.getMessage(),e);
+        try (InputStream input = excel.getInputStream();
+             ExcelReader reader = EasyExcel.read(input, rowModel, batchExcelListener).build()) {
+            ReadSheet sheet = StringUtils.isEmpty(sheetName)
+                    ? EasyExcel.readSheet().build() : EasyExcel.readSheet(sheetName).build();
+            sheet.setHeadRowNumber(headLineNum);
+            reader.read(sheet);
+        } catch (IOException ex) {
+            log.error("Excel 读取失败", ex);
+            throw new ExcelPluginException(ExcelMsg.EXCEPTION_FILE_FORMAT);
         }
-        if(null == inputStream){
-            return;
-        }
-
-        ExcelReader excelReader = EasyExcel.read(inputStream, rowModel, batchExcelListener).build();
-        if (excelReader == null) {
-            return;
-        }
-        ReadSheet readSheet;
-        if(StringUtils.isEmpty(sheetName)){
-            readSheet = EasyExcel.readSheet().build();
-        }else{
-            readSheet = EasyExcel.readSheet(sheetName).build();
-        }
-        readSheet.setHeadRowNumber(headLineNum);
-        excelReader.read(readSheet);
-        // 这里千万别忘记关闭，读的时候会创建临时文件，到时磁盘会崩的
-        excelReader.finish();
     }
 
     /**
@@ -204,27 +190,32 @@ public class ExcelPlugin {
                                                            Class<T> classType, ExcelTypeEnum excelTypeEnum)
             throws ExcelPluginException{
 
-        if(sheetName == null || "".equals(sheetName)){
-            sheetName = "sheet1";
-        }
-
-        fileName = fileName+"-"+DateUtil.format(DateUtil.date(), "yyyyMMddHHmmss");
-        OutputStream outputStream = getOutputStream(fileName, response, excelTypeEnum);
-        ExcelWriter excelWriter = EasyExcel.write(outputStream, classType).build();
-        WriteSheet writeSheet = EasyExcel.writerSheet(1, sheetName).build();
-        writeSheet.setRelativeHeadRowIndex(0);
-        excelWriter.write(list,writeSheet);
-
-        // 关闭流
-        try {
-            excelWriter.finish();
-            outputStream.flush();
-            outputStream.close();
-        }catch (Exception e){
-            log.error(e.getMessage(),e);
-        }
+        writeBatches(response, fileName, sheetName, classType, excelTypeEnum,
+                write -> write.accept(list == null ? List.of() : list));
     }
 
+    /** 生成完整文件再发送，避免查询中断时把半份工作簿交给用户 */
+    public <T> void writeBatches(HttpServletResponse response, String fileName, String sheetName,
+                                 Class<T> type, ExcelTypeEnum format, Consumer<Consumer<List<T>>> produce) {
+        String name = fileName + "-" + DateUtil.format(DateUtil.date(), "yyyyMMddHHmmss");
+        try {
+            var path = Files.createTempFile("opsli-excel-", format.getValue());
+            try {
+                try (ExcelWriter writer = EasyExcel.write(path.toFile(), type).excelType(format).build()) {
+                    WriteSheet sheet = EasyExcel.writerSheet(1, StringUtils.defaultIfEmpty(sheetName, "sheet1")).build();
+                    produce.accept(batch -> writer.write(batch, sheet));
+                }
+                OutputStream output = getOutputStream(name, response, format);
+                Files.copy(path, output);
+                output.flush();
+            } finally {
+                Files.deleteIfExists(path);
+            }
+        } catch (IOException ex) {
+            log.error("Excel 导出失败", ex);
+            throw new ExcelPluginException(ExcelMsg.EXCEPTION_CREATE_ERROR);
+        }
+    }
 
     /**
      * 导出文件时为Writer生成OutputStream

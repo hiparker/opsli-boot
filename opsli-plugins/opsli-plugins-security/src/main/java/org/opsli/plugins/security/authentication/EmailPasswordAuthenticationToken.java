@@ -22,6 +22,7 @@ import org.springframework.util.Assert;
 
 import java.io.Serial;
 import java.util.Collection;
+import java.util.List;
 
 /**
  * 邮箱密码 验证器
@@ -45,7 +46,7 @@ public class EmailPasswordAuthenticationToken extends AbstractAuthenticationToke
      * @param credentials
      */
     public EmailPasswordAuthenticationToken(Object principal, Object credentials) {
-        super(null);
+        super(List.of());
         this.principal = principal;
         this.credentials = credentials;
         setAuthenticated(false);

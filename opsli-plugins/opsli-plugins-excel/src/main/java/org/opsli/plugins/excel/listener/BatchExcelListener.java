@@ -37,11 +37,16 @@ public abstract class BatchExcelListener<T> extends AnalysisEventListener<T> {
     private static final String SERIAL_VERSION_UID = "serialVersionUID";
 
     /**
-     * 每隔5条存储数据库，实际使用中可以3000条，然后清理list ，方便内存回收
+     * 每批最多存储 2000 行，处理完成后清空
      */
     private static final int BATCH_COUNT = 2000;
 
-    private final List<Object> dataList = new ArrayList<>();
+    private final List<T> dataList = new ArrayList<>();
+    private final List<Integer> rowNumbers = new ArrayList<>();
+
+    protected List<Integer> rowNumbers() {
+        return List.copyOf(rowNumbers);
+    }
 
     /**
      * 钩子函数 需要调用方重写 保存方法
@@ -53,14 +58,15 @@ public abstract class BatchExcelListener<T> extends AnalysisEventListener<T> {
      * 通过 AnalysisContext 对象还可以获取当前 sheet，当前行等数据
      */
     @Override
-    public void invoke(Object object, AnalysisContext context) {
+    public void invoke(T object, AnalysisContext context) {
         if(!checkObjAllFieldsIsNull(object)) {
             dataList.add(object);
+            rowNumbers.add(context.readRowHolder().getRowIndex() + 1);
             // 达到BATCH_COUNT了，需要去存储一次数据库，防止数据几万条数据在内存，容易OOM
             if (dataList.size() >= BATCH_COUNT) {
-                saveData((List<T>) dataList);
-                // 存储完成清理 list
+                saveData(dataList);
                 dataList.clear();
+                rowNumbers.clear();
             }
         }
     }
@@ -68,7 +74,11 @@ public abstract class BatchExcelListener<T> extends AnalysisEventListener<T> {
     @Override
     public void doAfterAllAnalysed(AnalysisContext context) {
         // 这里也要保存数据，确保最后遗留的数据也存储到数据库
-        saveData((List<T>) dataList);
+        if (!dataList.isEmpty()) {
+            saveData(dataList);
+            dataList.clear();
+            rowNumbers.clear();
+        }
     }
 
 
@@ -80,7 +90,7 @@ public abstract class BatchExcelListener<T> extends AnalysisEventListener<T> {
             return true;
         }
         try {
-            for (Field f : object.getClass().getDeclaredFields()) {
+            for (Field f : cn.hutool.core.util.ReflectUtil.getFields(object.getClass())) {
                 f.setAccessible(true);
                 //只校验带ExcelProperty注解的属性
                 ExcelProperty property = f.getAnnotation(ExcelProperty.class);

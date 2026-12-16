@@ -22,6 +22,7 @@ import org.springframework.util.Assert;
 
 import java.io.Serial;
 import java.util.Collection;
+import java.util.List;
 
 /**
  * 手机验证码 验证器
@@ -45,7 +46,7 @@ public class MobileCodeAuthenticationToken extends AbstractAuthenticationToken {
      * @param credentials
      */
     public MobileCodeAuthenticationToken(Object principal, Object credentials) {
-        super(null);
+        super(List.of());
         this.principal = principal;
         this.credentials = credentials;
         setAuthenticated(false);

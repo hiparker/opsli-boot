@@ -30,6 +30,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.opsli.api.base.warpper.ApiWrapper;
 import org.opsli.api.wrapper.system.dict.DictWrapper;
 import org.opsli.common.enums.ExcelOperate;
+import org.opsli.core.msg.CoreMsg;
 import org.opsli.core.utils.excel.factory.AbstractModelHelper;
 import org.opsli.core.utils.excel.factory.ModelFactoryHelper;
 import org.opsli.plugins.excel.ExcelPlugin;
@@ -44,6 +45,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import java.util.function.Consumer;
 
 /**
  * Excel 工具类 - 性能优化版本
@@ -62,12 +64,6 @@ public final class ExcelUtil {
     private static final Cache<Class<?>, JSONObject> FIELD_DICT_CACHE = CacheBuilder.newBuilder()
             .maximumSize(1000)
             .expireAfterWrite(30, TimeUnit.MINUTES)
-            .build();
-
-    /** 字典数据缓存 - 避免重复查询字典 */
-    private static final Cache<String, Map<String, String>> DICT_DATA_CACHE = CacheBuilder.newBuilder()
-            .maximumSize(5000)
-            .expireAfterWrite(10, TimeUnit.MINUTES)
             .build();
 
     /** ModelHelper 缓存 */
@@ -131,6 +127,12 @@ public final class ExcelUtil {
         ExcelUtilSingletonHolder.EXCEL_PLUGIN.writeExcel(response, ts, fileName, sheetName, classType, excelTypeEnum);
     }
 
+    public <T> void writeBatches(HttpServletResponse response, String name, Class<T> type,
+                                 Consumer<Consumer<List<T>>> produce) {
+        ExcelUtilSingletonHolder.EXCEL_PLUGIN.writeBatches(response, name, "sheet", type, ExcelTypeEnum.XLSX,
+                write -> produce.accept(batch -> write.accept(handleDatas(batch, type, ExcelOperate.WRITE))));
+    }
+
     /**
      * 处理字典 - 性能优化版本
      * @param datas 数据
@@ -166,8 +168,8 @@ public final class ExcelUtil {
             this.batchProcessData(datas, modelHelper, fieldsDictJson, operate);
 
         } catch (Exception e) {
-            log.error("Excel数据处理失败: {}", e.getMessage(), e);
-            return datas;
+            log.error("Excel 数据转换失败", e);
+            throw new ExcelPluginException((ExcelOperate.READ.equals(operate) ? CoreMsg.EXCEL_IMPORT_ERROR : CoreMsg.EXCEL_EXPORT_ERROR).getCode(), "Excel 数据转换失败，请检查字典配置");
         } finally {
             long timerCount = timer.interval();
             log.info("Excel 处理数据耗时：{} ms, 数据量：{}", timerCount, datas.size());
@@ -194,19 +196,9 @@ public final class ExcelUtil {
      */
     private <T> void processData(T data, AbstractModelHelper modelHelper,
                                  JSONObject fieldsDictJson, ExcelOperate operate) {
-        try {
-            switch (operate) {
-                case READ:
-                    modelHelper.transformByImport(fieldsDictJson, cast(data));
-                    break;
-                case WRITE:
-                    modelHelper.transformByExport(fieldsDictJson, cast(data));
-                    break;
-                default:
-                    break;
-            }
-        } catch (Exception e) {
-            log.warn("处理数据失败: {}", e.getMessage());
+        switch (operate) {
+            case READ -> modelHelper.transformByImport(fieldsDictJson, cast(data));
+            case WRITE -> modelHelper.transformByExport(fieldsDictJson, cast(data));
         }
     }
 
@@ -250,29 +242,9 @@ public final class ExcelUtil {
         }
 
         JSONObject dictJson = JSONUtil.createObj();
-
-        try {
-            // 批量获取所有需要的字典类型
-            Set<String> dictTypes = fieldNameAndTypeCodeDict.values()
-                    .stream()
-                    .map(Object::toString)
-                    .collect(Collectors.toSet());
-
-            // 批量加载字典数据
-            Map<String, JSONObject> dictDataMap = this.batchLoadDictData(dictTypes);
-
-            // 构建最终的字典JSON
-            for (Map.Entry<String, Object> entry : fieldNameAndTypeCodeDict.entrySet()) {
-                String typeCode = entry.getValue().toString();
-                JSONObject dictObject = dictDataMap.get(typeCode);
-                if (dictObject != null) {
-                    dictJson.putOpt(typeCode, dictObject);
-                }
-            }
-        } catch (Exception e) {
-            log.error("获取字典数据失败: {}", e.getMessage(), e);
-        }
-
+        Set<String> types = fieldNameAndTypeCodeDict.values().stream()
+                .map(Object::toString).collect(Collectors.toSet());
+        batchLoadDictData(types).forEach(dictJson::putOpt);
         return dictJson;
     }
 
@@ -283,67 +255,25 @@ public final class ExcelUtil {
         Map<String, JSONObject> result = new HashMap<>();
 
         for (String dictType : dictTypes) {
-            try {
-                // 先从缓存获取name->value映射
-                Map<String, String> nameToValue = DICT_DATA_CACHE.get(dictType + "_name",
-                        () -> this.loadDictNameToValue(dictType));
-
-                // 再从缓存获取value->name映射
-                Map<String, String> valueToName = DICT_DATA_CACHE.get(dictType + "_value",
-                        () -> this.loadDictValueToName(dictType));
-
-                if (!nameToValue.isEmpty() || !valueToName.isEmpty()) {
-                    JSONObject dictObject = JSONUtil.createObj();
-                    dictObject.putOpt(DICT_NAME_KEY, JSONUtil.parseObj(nameToValue));
-                    dictObject.putOpt(DICT_VALUE_KEY, JSONUtil.parseObj(valueToName));
-                    result.put(dictType, dictObject);
-                }
-            } catch (ExecutionException e) {
-                log.warn("加载字典数据失败 [{}]: {}", dictType, e.getMessage());
+            // 每一批只读取一次共享字典，两个方向的映射来自同一份数据
+            List<DictWrapper> rows = DictUtil.getDictList(dictType);
+            if (CollUtil.isEmpty(rows)) {
+                continue;
             }
+            var names = new HashMap<String, String>();
+            var values = new HashMap<String, String>();
+            for (var row : rows) {
+                if (row != null && StringUtils.isNotEmpty(row.getDictName()) && StringUtils.isNotEmpty(row.getDictValue())) {
+                    names.putIfAbsent(row.getDictName(), row.getDictValue());
+                    values.putIfAbsent(row.getDictValue(), row.getDictName());
+                }
+            }
+            JSONObject dict = JSONUtil.createObj();
+            dict.putOpt(DICT_NAME_KEY, JSONUtil.parseObj(names));
+            dict.putOpt(DICT_VALUE_KEY, JSONUtil.parseObj(values));
+            result.put(dictType, dict);
         }
-
         return result;
-    }
-
-    /**
-     * 加载字典name->value映射
-     */
-    private Map<String, String> loadDictNameToValue(String dictType) {
-        List<DictWrapper> dictWrapperList = DictUtil.getDictList(dictType);
-        if (CollUtil.isEmpty(dictWrapperList)) {
-            return Collections.emptyMap();
-        }
-
-        return dictWrapperList.stream()
-                .filter(Objects::nonNull)
-                .filter(wrapper -> StringUtils.isNotEmpty(wrapper.getDictName())
-                        && StringUtils.isNotEmpty(wrapper.getDictValue()))
-                .collect(Collectors.toMap(
-                        DictWrapper::getDictName,
-                        DictWrapper::getDictValue,
-                        (existing, replacement) -> existing // 处理重复key
-                ));
-    }
-
-    /**
-     * 加载字典value->name映射
-     */
-    private Map<String, String> loadDictValueToName(String dictType) {
-        List<DictWrapper> dictWrapperList = DictUtil.getDictList(dictType);
-        if (CollUtil.isEmpty(dictWrapperList)) {
-            return Collections.emptyMap();
-        }
-
-        return dictWrapperList.stream()
-                .filter(Objects::nonNull)
-                .filter(wrapper -> StringUtils.isNotEmpty(wrapper.getDictName())
-                        && StringUtils.isNotEmpty(wrapper.getDictValue()))
-                .collect(Collectors.toMap(
-                        DictWrapper::getDictValue,
-                        DictWrapper::getDictName,
-                        (existing, replacement) -> existing // 处理重复key
-                ));
     }
 
     /**
@@ -383,7 +313,6 @@ public final class ExcelUtil {
      */
     public static void clearCache() {
         FIELD_DICT_CACHE.invalidateAll();
-        DICT_DATA_CACHE.invalidateAll();
         MODEL_HELPER_CACHE.clear();
         log.info("Excel工具类缓存已清理");
     }
@@ -392,9 +321,8 @@ public final class ExcelUtil {
      * 获取缓存统计信息
      */
     public static String getCacheStats() {
-        return String.format("字段缓存: %s, 字典缓存: %s, Helper缓存: %d",
+        return String.format("字段缓存: %s, Helper缓存: %d",
                 FIELD_DICT_CACHE.stats(),
-                DICT_DATA_CACHE.stats(),
                 MODEL_HELPER_CACHE.size());
     }
 
