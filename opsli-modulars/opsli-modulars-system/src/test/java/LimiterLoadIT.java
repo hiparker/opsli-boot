@@ -1,18 +1,18 @@
 import cn.hutool.http.HttpUtil;
 import com.google.common.collect.Maps;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.opsli.common.thread.AsyncProcessExecutor;
 import org.opsli.common.thread.AsyncProcessExecutorFactory;
 
 import java.util.Map;
 
 /**
- * 限流器测试
+ * 独立压测，仅在隔离环境显式指定 -Dtest=LimiterLoadIT
  *
  * @author Pace
  * @date 2021-01-05 17:17
  */
-public class LimiterTest {
+public class LimiterLoadIT {
 
     @Test
     public void test(){
