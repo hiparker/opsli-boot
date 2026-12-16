@@ -97,31 +97,18 @@ public enum CodeBuilder {
 
 
         ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
-        OutputStream out = this.getOutputStream(response, dateStr);
-        try {
-            if(out != null){
-                List<GenTemplateDetailModel> templateDetailList =
-                        GenTemplateUtil.getTemplateDetailList(genBuilderModel.getTemplateId());
-
-                List<Map<String, String>> fileList =
-                        Lists.newArrayListWithCapacity(templateDetailList.size());
-
-                // 循环处理代码模板
-                for (GenTemplateDetailModel templateDetailModel : templateDetailList) {
-                    fileList.add(
-                            this.createCode(genBuilderModel, templateDetailModel, dateStr)
-                    );
-                }
-
-                // 生成zip文件
-                ZipUtils.toZip(fileList, byteArrayOutputStream);
-
-                // 输出流文件
-                IoUtil.write(out,true, byteArrayOutputStream.toByteArray());
-            }
-        }catch (Exception e){
-            log.error(e.getMessage(), e);
+        List<GenTemplateDetailModel> templates =
+                GenTemplateUtil.getTemplateDetailList(genBuilderModel.getTemplateId());
+        if (templates == null || templates.isEmpty()) {
+            throw new IllegalArgumentException("未找到代码模板");
         }
+        List<Map<String, String>> files = Lists.newArrayListWithCapacity(templates.size());
+        for (GenTemplateDetailModel template : templates) {
+            files.add(createCode(genBuilderModel, template, dateStr));
+        }
+        // 完成渲染和压缩之后才写入附件头，保留异常响应
+        ZipUtils.toZip(files, byteArrayOutputStream);
+        IoUtil.write(getOutputStream(response, dateStr), true, byteArrayOutputStream.toByteArray());
     }
 
     /**
@@ -154,9 +141,12 @@ public enum CodeBuilder {
         }
 
         // 代码
-        String codeStr = EnjoyUtil.renderByStr(templateModel.getFileContent(),
-                this.createKv(builderModel)
-        );
+        Kv kv = this.createKv(builderModel);
+        String content = templateModel.getFileContent();
+        if (content.contains("#(reactResource)") || content.contains("#(reactModel)")) {
+            ReactTemplate.bind(kv, builderModel);
+        }
+        String codeStr = EnjoyUtil.renderByStr(content, kv);
 
         // 模板文件后缀
         String templateFileSuffix = FileUtil.getSuffix(templateModel.getFileName());
@@ -252,8 +242,9 @@ public enum CodeBuilder {
             response.setHeader("Content-Disposition", "attachment; filename=" + fileName);
             response.setHeader("Cache-Control", "no-store, no-cache");
             return response.getOutputStream();
-        } catch (IOException ignored) {}
-        return null;
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
     }
 
     public static void main(String[] args) {

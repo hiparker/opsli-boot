@@ -32,7 +32,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 
 /**
@@ -81,18 +85,23 @@ public class GenTableColumnServiceImpl extends CrudServiceImpl<GenTableColumnMap
             return false;
         }
 
+        Map<String, Set<String>> names = new HashMap<>();
         for (GenTableColumnModel model : models) {
-
-            // 验证对象合法性
             ValidatorUtil.verify(model);
-
-            // 唯一验证
-            boolean verificationByFieldName = this.uniqueVerificationByFieldName(model);
-            if(!verificationByFieldName){
-                // 重复
+            if (!names.computeIfAbsent(model.getTableId(), id -> new TreeSet<>(String.CASE_INSENSITIVE_ORDER))
+                    .add(model.getFieldName())) {
                 throw new GeneratorException(GeneratorMsg.EXCEPTION_TABLE_COLUMN_FIELD_NAME_REPEAT);
             }
+        }
+        for (var table : names.entrySet()) {
+            var existing = new QueryWrapper<GenTableColumn>().eq("table_id", table.getKey())
+                    .in("field_name", table.getValue());
+            if (super.count(existing) > 0) {
+                throw new GeneratorException(GeneratorMsg.EXCEPTION_TABLE_COLUMN_FIELD_NAME_REPEAT);
+            }
+        }
 
+        for (GenTableColumnModel model : models) {
             // 默认清空 创建人和修改人
             if(model.getIzManual() != null && !model.getIzManual()){
                 model.setCreateBy(null);

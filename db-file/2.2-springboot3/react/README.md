@@ -1,0 +1,35 @@
+# React 生成模板
+
+先部署包含 `ReactTemplate` 和 `CodeBuilder` 变更的生成器。脚本面向 MySQL 8.4，依赖 OPSLI 的 `gen_template`、`gen_template_detail`、`gen_logs` 和原始 Form 模板 `1398253704724828162` 的 8 个后端文件
+
+| 模板 | ID | 输出 |
+|---|---|---|
+| ReactArcoDesign | `2050101000000000100` | Arco React 页面和资源定义 |
+| ReactAntDesign | `2050101000000000200` | Ant Design 页面和资源定义 |
+
+## 初始化或增量安装
+
+全新空库先按项目原流程初始化 `../opsli-boot.sql`。已有库只执行增量脚本，切勿在已有库重放全量 SQL。先备份并在隔离库核对目标、模板和字段编码
+
+```sh
+mysql --default-character-set=utf8mb4 -u USER -p DATABASE < install.sql
+```
+
+每个新模板会复制安装时原始 Form 的 8 个服务端文件，再添加 `resource.ts` 和 `index.tsx`。原 Vue 文件和自定义记录保持不变。预留明细 ID 为父 ID 加 1 至 10。出现同 ID、同名、明细冲突或源模板文件数不符时跳过相应模板，脚本最后输出本次新增的 ID。不要用 `--force` 忽略错误
+
+```sql
+SELECT t.id,t.temp_name,COUNT(d.id) AS files
+FROM gen_template t LEFT JOIN gen_template_detail d ON d.parent_id=t.id
+WHERE t.id IN (1398253704724828162,2050101000000000100,2050101000000000200)
+GROUP BY t.id,t.temp_name;
+```
+
+生成器仍通过 `templateId` 选择模板。`#(reactResource)` 是 JSON 序列化的字段和权限配置，`#(reactModel)` 输出 TypeScript 接口。配置查询、表单、列表、字典、日期和必填后生成。页面复用 `@opsli/business` 的 `Crud`，需放入 opsli-ui 对应应用的 `src/views/modules` 中
+
+## 回退
+
+```sh
+mysql --default-character-set=utf8mb4 -u USER -p DATABASE < rollback.sql
+```
+
+回退仅处理保留 ID、名称、标记、版本、时间和明细范围全部匹配且没有被生成日志引用的模板。已修改、已引用或明细不完整的记录会保留，需人工核对。脚本只识别应用记录的版本及更新时间，直接手改 SQL 且不更新版本和时间的内容无法据此识别。执行前请检查明细和备份。回退不会删除已生成的代码或菜单。生成器有 Redis 模板缓存，运行中切换脚本后应按部署环境的缓存管理流程刷新对应模板，避免清空共享 Redis

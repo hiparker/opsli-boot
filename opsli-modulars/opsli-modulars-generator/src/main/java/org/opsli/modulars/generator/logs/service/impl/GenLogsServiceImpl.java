@@ -117,7 +117,9 @@ public class GenLogsServiceImpl extends CrudServiceImpl<GenLogsMapper, GenLogs, 
             // 生成失败，数据为空
             throw new GeneratorException(GeneratorMsg.EXCEPTION_CREATE_NULL);
         }
-        model.setVersion(null);
+        if (StringUtils.isBlank(model.getId())) {
+            model.setVersion(null);
+        }
         // 强制设置为小写 保持权限统一
         model.setModuleName(null==model.getModuleName()
                 ?null:model.getModuleName().toLowerCase());
