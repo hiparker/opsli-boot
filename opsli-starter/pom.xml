@@ -15,6 +15,12 @@
 
 
     <dependencies>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
+
         <!-- 需要使用着两个版本 来引入对应的模块和插件 -->
         <!-- 基础版本 ${base.version} -->
         <!-- 插件版本 ${plugins.version} -->
@@ -69,6 +75,18 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+                <dependencies>
+                    <dependency>
+                        <groupId>org.codehaus.plexus</groupId>
+                        <artifactId>plexus-utils</artifactId>
+                        <version>${plexus-utils3.version}</version>
+                    </dependency>
+                    <dependency>
+                        <groupId>org.apache.commons</groupId>
+                        <artifactId>commons-lang3</artifactId>
+                        <version>${commons-lang3.version}</version>
+                    </dependency>
+                </dependencies>
                 <configuration>
                     <jvmArguments>
                         --add-opens java.base/java.util=ALL-UNNAMED

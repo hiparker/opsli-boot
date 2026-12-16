@@ -21,19 +21,16 @@
             <groupId>cn.javaer.aliyun</groupId>
             <artifactId>aliyun-sms</artifactId>
             <version>${aliyun-sms.version}</version>
-             <exclusions>
+            <exclusions>
                 <exclusion>
-                    <artifactId>org.apache.httpcomponents</artifactId>
-                    <groupId>httpclient</groupId>
+                    <groupId>commons-logging</groupId>
+                    <artifactId>commons-logging</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.slf4j</groupId>
+                    <artifactId>jcl-over-slf4j</artifactId>
                 </exclusion>
             </exclusions>
-        </dependency>
-
-        <!-- 修复sms CVE-2020-13956 漏洞 -->
-        <dependency>
-            <groupId>org.apache.httpcomponents</groupId>
-            <artifactId>httpclient</artifactId>
-            <version>4.5.13</version>
         </dependency>
     </dependencies>
 

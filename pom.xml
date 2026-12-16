@@ -34,7 +34,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.4.6</version>
+        <version>4.2.0</version>
     </parent>
 
     <!-- opsli-boot-parent 信息 -->
@@ -57,33 +57,33 @@
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
-        <java.version>22</java.version>
-        <spring-boot.version>3.4.6</spring-boot.version>
-        <skipTests>true</skipTests>
+        <java.version>25</java.version>
 
-        <fastjson.version>1.2.83</fastjson.version>
-        <mybatis-plus.version>3.5.12</mybatis-plus.version>
-        <pagehelper.version>2.1.0</pagehelper.version>
-        <spring.doc.version>2.8.8</spring.doc.version>
+        <jackson-2-bom.version>2.21.10</jackson-2-bom.version>
+        <plexus-utils3.version>3.7.0</plexus-utils3.version>
+        <commons-lang3.version>3.22.0</commons-lang3.version>
+        <postgresql.version>42.7.15</postgresql.version>
+
+        <fastjson.version>1.2.84</fastjson.version>
+        <mybatis-plus.version>3.5.19</mybatis-plus.version>
+        <pagehelper.version>6.1.1</pagehelper.version>
+        <spring.doc.version>3.3.0</spring.doc.version>
 
         <jwt.version>4.5.0</jwt.version>
         <oshi.version>6.8.1</oshi.version>
         <jna.version>5.17.0</jna.version>
         <redisson.version>3.48.0</redisson.version>
         <captcha.version>1.6.2</captcha.version>
-        <bouncycastle.version>1.80</bouncycastle.version>
+        <bouncycastle.version>1.87</bouncycastle.version>
 
         <!-- 数据库相关 -->
-        <druid.version>1.2.25</druid.version>
-        <dynamic.version>4.3.1</dynamic.version>
+        <druid.version>1.2.28</druid.version>
+        <dynamic.version>4.6.0</dynamic.version>
 
         <!-- 工具 -->
         <hutool.version>5.8.38</hutool.version>
         <enjoy.version>5.2.2</enjoy.version>
-        <guava.version>33.4.8-jre</guava.version>
-        <caffeine.version>3.1.8</caffeine.version>
-        <snakeyaml.version>2.4</snakeyaml.version>
-        <logback.version>1.5.13</logback.version>
+        <guava.version>33.8.0-jre</guava.version>
         <beanutils.version>1.11.0</beanutils.version>
         <transmittable.version>2.14.5</transmittable.version>
         <javassist.version>3.30.2-GA</javassist.version>
@@ -104,14 +104,24 @@
     <!-- 包版本管理 -->
     <dependencyManagement>
         <dependencies>
+            <!-- 统一短信插件及其使用方的 SDK 版本，移除旧版传递依赖 ini4j -->
             <dependency>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-dependencies</artifactId>
-                <version>${spring-boot.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
+                <groupId>com.aliyun</groupId>
+                <artifactId>aliyun-java-sdk-core</artifactId>
+                <version>4.7.10</version>
             </dependency>
 
+            <!-- 又拍云 SDK 4.2.3 仍依赖 2016 年的 JSON-java 和 OkHttp 3 -->
+            <dependency>
+                <groupId>org.json</groupId>
+                <artifactId>json</artifactId>
+                <version>20260814</version>
+            </dependency>
+            <dependency>
+                <groupId>com.squareup.okhttp3</groupId>
+                <artifactId>okhttp</artifactId>
+                <version>4.12.1</version>
+            </dependency>
 
             <!-- captcha -->
             <dependency>
@@ -144,27 +154,27 @@
             <!-- mybatis-plus -->
             <dependency>
                 <groupId>com.baomidou</groupId>
-                <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
+                <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
                 <version>${mybatis-plus.version}</version>
             </dependency>
 
             <dependency>
                 <groupId>com.github.pagehelper</groupId>
-                <artifactId>pagehelper-spring-boot-starter</artifactId>
+                <artifactId>pagehelper</artifactId>
                 <version>${pagehelper.version}</version>
             </dependency>
 
             <!-- druid -->
             <dependency>
                 <groupId>com.alibaba</groupId>
-                <artifactId>druid-spring-boot-3-starter</artifactId>
+                <artifactId>druid-spring-boot-4-starter</artifactId>
                 <version>${druid.version}</version>
             </dependency>
 
             <!-- 动态数据源 -->
             <dependency>
                 <groupId>com.baomidou</groupId>
-                <artifactId>dynamic-datasource-spring-boot3-starter</artifactId>
+                <artifactId>dynamic-datasource-spring-boot4-starter</artifactId>
                 <version>${dynamic.version}</version>
             </dependency>
 
@@ -201,7 +211,7 @@
         <!-- ———————————————————— 集成springboot 相关组件 - 开始 ———————————————————— -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
 
         <dependency>
@@ -211,7 +221,7 @@
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-aop</artifactId>
+            <artifactId>spring-boot-starter-aspectj</artifactId>
         </dependency>
         <!-- actuator 端点监控 -->
         <dependency>
@@ -256,6 +266,12 @@
             <groupId>commons-beanutils</groupId>
             <artifactId>commons-beanutils</artifactId>
             <version>${beanutils.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>commons-logging</groupId>
+                    <artifactId>commons-logging</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
 
 
@@ -326,6 +342,12 @@
             <version>4.2.3</version>
             <scope>provided</scope>
             <optional>true</optional>
+            <exclusions>
+                <exclusion>
+                    <groupId>junit</groupId>
+                    <artifactId>junit</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
 
         <!-- 阿里云 OSS -->
@@ -395,12 +417,41 @@
     <!-- 构建 -->
     <build>
         <plugins>
+            <!-- 构建插件使用独立的依赖，应用的 dependencyManagement 对它们不生效 -->
+            <plugin>
+                <artifactId>maven-clean-plugin</artifactId>
+                <dependencies>
+                    <dependency>
+                        <groupId>org.codehaus.plexus</groupId>
+                        <artifactId>plexus-utils</artifactId>
+                        <version>4.3.0</version>
+                    </dependency>
+                </dependencies>
+            </plugin>
+            <plugin>
+                <artifactId>maven-resources-plugin</artifactId>
+                <dependencies>
+                    <dependency>
+                        <groupId>org.codehaus.plexus</groupId>
+                        <artifactId>plexus-utils</artifactId>
+                        <version>${plexus-utils3.version}</version>
+                    </dependency>
+                </dependencies>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
                 <configuration>
-                    <source>22</source>
-                    <target>22</target>
+                    <annotationProcessorPaths>
+                        <path>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                        </path>
+                        <path>
+                            <groupId>org.springframework.boot</groupId>
+                            <artifactId>spring-boot-configuration-processor</artifactId>
+                        </path>
+                    </annotationProcessorPaths>
                     <encoding>UTF-8</encoding>
                 </configuration>
             </plugin>
