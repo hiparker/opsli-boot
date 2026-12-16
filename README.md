@@ -1,16 +1,16 @@
-# OPSLI 快速开发平台 (v2.2)
+# OPSLI 快速开发平台 (v3.0)
 <div align="center">
  <img width="500" src="https://gitee.com/hiparker/opsli-ui/raw/master/repository-images/logo.png"/>
  <br/> <br/>
 
-[![AUR](https://img.shields.io/badge/license-Apache%20License%202.0-blue.svg)](https://github.com/hiparker/opsli-boot/blob/master/LICENSE) [![spring-boot](https://img.shields.io/badge/spring--boot-3.4.6.RELEASE-green.svg)](http://spring.io/projects/spring-boot) [![mybatis-plus](https://img.shields.io/badge/mybatis--plus-3.5.12-blue.svg)](http://mp.baomidou.com) [![hutool](https://img.shields.io/badge/hutool-5.8.38-blue.svg)](https://www.hutool.cn) [![Stars](https://img.shields.io/github/stars/hiparker/opsli-boot?style=flat-square&label=Stars&logo=github)](https://github.com/hiparker/opsli-boot) [![Forks](https://img.shields.io/github/forks/hiparker/opsli-boot?style=flat-square&label=Forks&logo=github)](https://github.com/hiparker/opsli-boot)
+[![AUR](https://img.shields.io/badge/license-Apache%20License%202.0-blue.svg)](https://github.com/hiparker/opsli-boot/blob/master/LICENSE) [![jdk](https://img.shields.io/badge/JDK-25-orange.svg)](https://openjdk.org) [![spring-boot](https://img.shields.io/badge/spring--boot-4.2.0-green.svg)](http://spring.io/projects/spring-boot) [![mybatis-plus](https://img.shields.io/badge/mybatis--plus-3.5.19-blue.svg)](http://mp.baomidou.com) [![React](https://img.shields.io/badge/React-18.3-149eca.svg)](https://react.dev) [![hutool](https://img.shields.io/badge/hutool-5.8.38-blue.svg)](https://www.hutool.cn) [![Stars](https://img.shields.io/github/stars/hiparker/opsli-boot?style=flat-square&label=Stars&logo=github)](https://github.com/hiparker/opsli-boot) [![Forks](https://img.shields.io/github/forks/hiparker/opsli-boot?style=flat-square&label=Forks&logo=github)](https://github.com/hiparker/opsli-boot)
 </div>
 
 ## 关于
 
-> OPSLI 是一款的低代码快速平台，零代码开发，致力于做更简洁的后台管理系统！
+> OPSLI 是一款低代码快速开发平台，零代码开发，致力于做更简洁的后台管理系统！
 
-> OPSLI 快速开发平台基于springboot、vue、element-ui ，项目采用前后端分离架构，热插拔式业务模块与插件扩展性高 ,代码简洁，功能丰富，开箱即用，帮助Java项目解决70%的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！ 
+> **OPSLI v3.0** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
 
 ## 地址
 
@@ -23,9 +23,12 @@
 
 ## 技术选型
 
-### 前端
+### 前端（`opsli-ui` v3.0）
 
-- vue-admin-beautiful
+- **React 18.3 + TypeScript 5.9 + Vite 8** 双前端工作台：
+  - `opsli-arco`（Arco Design 2）
+  - `opsli-antd`（Ant Design 6）
+- 历史 `vue-admin-better`（Vue 2 + Element UI）继续保留供旧版项目兼容
 
 ### 后端版本
 
@@ -33,13 +36,35 @@
 
 | 名称             | 版本号    |      | 名称              | 版本号        |
 | ---------------- |--------| ---- |-----------------|------------|
-| jdk版本          | 22     |      | springboot版本    | 3.4.6      |
-| mybatis-plus版本 | 3.5.12 |      | pagehelper版本    | 2.1.0      |
-| druid版本        | 1.2.25 |      | dynamic版本       | 4.3.1      |
-| fastjson版本  | 1.2.83 |      | transmittable版本 | 2.14.5     |
+| jdk版本          | 25     |      | springboot版本    | 4.2.0      |
+| mybatis-plus版本 | 3.5.19 |      | pagehelper版本    | 6.1.1      |
+| druid版本        | 1.2.28 |      | dynamic版本       | 4.6.0      |
+| fastjson版本  | 1.2.84 |      | transmittable版本 | 2.14.5     |
 | hutool版本      | 5.8.38 |      | easyexcel版本     | 4.0.3      |
-| captcha版本      | 1.6.2  |      | guava版本         | 33.4.8-jre |
-| enjoy版本        | 5.2.2  |      | caffeine版本      | 3.1.8      |
+| captcha版本      | 1.6.2  |      | guava版本         | 33.8.0-jre |
+| enjoy版本        | 5.2.2  |      | caffeine版本      | 3.3.1      |
+
+### 构建与验证
+
+构建和运行均需 JDK 25，项目自带 Maven Wrapper 3.10.3。先将当前终端的 `JAVA_HOME` 指向 JDK 25，再运行以下命令，Windows 使用 `mvnw.cmd`
+
+```sh
+./mvnw --version
+./mvnw test
+./mvnw clean package
+```
+
+默认运行单元测试和本地集成测试，使用内存数据库，无需连接业务库。仅在独立压测环境中执行 `./mvnw -pl opsli-modulars/opsli-modulars-system -am -Dtest=LimiterLoadIT -Dsurefire.failIfNoSpecifiedTests=false test`，该命令会向本机 8080 端口发出 1000 次请求
+
+MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注册一次。编辑数据时请回传查询得到的 `version`，若收到业务码 `10107`，请刷新数据并核对修改，避免直接重试。旧客户端不传 `version` 仍可更新，这类写入无法检测并发修改
+
+### 已有环境升级
+
+- 应用使用 Spring Boot 4.2 和 Java 25，部署前同步更新运行镜像。若挂载了应用目录，确认目录内的 `app.jar` 是本次构建产物
+- Redis 镜像更新为 6.2.24，沿用原配置和持久化目录。升级前备份数据，在隔离环境验证恢复、登录和缓存读写
+- MySQL 复用 `/var/mysql/data`，无需创建新的业务库。默认构建 8.0.46，仅用于原 8.0 系列过渡。启动更新后的数据库镜像可能升级数据文件，先备份并验证可恢复性
+- 迁往 MySQL 8.4 LTS 前，按 [MySQL 升级路径](https://dev.mysql.com/doc/refman/8.4/en/upgrade-paths.html) 在备份副本上演练，检查账户认证插件、字符集和表名大小写设置。8.4 默认禁用 [mysql_native_password](https://dev.mysql.com/doc/refman/8.4/en/native-pluggable-authentication.html)
+- 确认升级窗口后可设置 `OPSLI_MYSQL_VERSION=8.4.13.1`，执行 `docker compose -f docker-compose-server.yml build opsli-boot-mysql` 构建镜像。构建不会启动数据库，正式切换前请停写并完成最终备份。回退时使用升级前的备份和匹配的旧镜像，不要让旧镜像直接打开已升级的数据文件
 
 ## 在线演示
 
@@ -59,7 +84,7 @@
 
 **高扩展API管控**：自动支持v1-vn 多版本、多终端接口兼容，业务扩展不打架
 
-**代码生成**：采用自研的代码生成器+Jfinal Enjoy 模板引擎，在线可视化生成前后端代码，可自定义生成代码模版
+**代码生成**：采用自研的代码生成器 + JFinal Enjoy 模板引擎，内置 `ReactArcoDesign` / `ReactAntDesign` 与经典模板，在线可视化生成并导出前后端代码，支持在线编辑自定义代码模板
 
 **多租户功能**：采用自研完善的多租户SaaS功能，提供行业SaaS全套解决方案
 
@@ -73,7 +98,7 @@
 
 **在线文档**：通过接入SpringDoc，实现在线API文档的查看与调试;
 
-**业务分离**：采用前后端分离的框架设计，前端采用vue-admin-beautiful（开源版本 基于element-ui）
+**业务分离**：采用前后端分离架构，v3.0 默认配套 `opsli-ui` React 18 双主题前端（`opsli-arco` / `opsli-antd`），同时兼容历史 `vue-admin-better`
 
 
 ## 扩展登录
@@ -373,9 +398,9 @@
 
 ## 版权说明
 
-opsli-boot 采用 Apache License2.0协议
+`opsli-boot` 与 v3.0 React 前端采用 Apache License 2.0 协议
 
-opsli-ui 是对于市面上开源的产品进行的二次开发，请相关开发者遵循对应前端框架的开源协议
+历史 `vue-admin-better` 目录延用原有对应开源协议，请相关开发者遵循对应前端框架的开源协议
 
 代码可用于个人项目等接私活或企业项目脚手架使用，完全免费
 
