@@ -20,7 +20,7 @@ import cn.hutool.core.collection.ListUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Maps;
 import org.apache.commons.lang3.StringUtils;
@@ -182,6 +182,18 @@ public class UserOrgRefServiceImpl extends ServiceImpl<UserOrgRefMapper, SysUser
                 SysUserOrgRef orgRef = createOrgRef(
                         model.getUserId(), orgModel, DictType.NO_YES_NO.getValue());
                 orgRefMap.putIfAbsent(orgModel.getId(), orgRef);
+            }
+        }
+
+        // 和组织级联删除使用同一行锁，等待删除提交后不能再绑定已删除的组织
+        if (!orgRefMap.isEmpty()) {
+            var orgs = iSysOrgService.list(new QueryWrapper<SysOrg>().select("id", "org_ids")
+                    .in("id", orgRefMap.keySet()).orderByAsc("id").last("FOR UPDATE"));
+            if (orgs.size() != orgRefMap.size()) {
+                throw new ServiceException(SystemMsg.EXCEPTION_ORG_NOT_NULL);
+            }
+            for (SysOrg org : orgs) {
+                orgRefMap.get(org.getId()).setOrgIds(org.getOrgIds());
             }
         }
 

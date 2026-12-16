@@ -36,6 +36,7 @@ import org.opsli.common.utils.FieldUtil;
 import org.opsli.common.utils.WrapperUtil;
 import org.opsli.core.base.service.impl.CrudServiceImpl;
 import org.opsli.core.msg.CoreMsg;
+import org.opsli.core.utils.ValidatorUtil;
 import org.opsli.core.persistence.Page;
 import org.opsli.core.persistence.querybuilder.GenQueryBuilder;
 import org.opsli.core.persistence.querybuilder.QueryBuilder;
@@ -60,6 +61,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 
 
 /**
@@ -82,6 +84,23 @@ public class UserServiceImpl extends CrudServiceImpl<UserMapper, SysUser, UserMo
     @Override
     @Transactional(rollbackFor = Exception.class)
     public UserModel insert(UserModel model) {
+        return createUser(model, true);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void insertImported(UserModel model) {
+        if (StringUtils.isBlank(model.getUsername()) || StringUtils.isBlank(model.getNo())) {
+            throw new ServiceException(SystemMsg.EXCEPTION_USER_IMPORT_REQUIRED);
+        }
+        model.setPassword(UUID.randomUUID().toString());
+        ValidatorUtil.verify(model);
+        if (createUser(model, false) == null) {
+            throw new ServiceException(CoreMsg.SQL_EXCEPTION_INSERT);
+        }
+    }
+
+    private UserModel createUser(UserModel model, boolean enabled) {
         if(model == null){
             return null;
         }
@@ -112,8 +131,8 @@ public class UserServiceImpl extends CrudServiceImpl<UserMapper, SysUser, UserMo
         // 防止非法操作 - 不允许直接操控到 关键数据
         // 需要注意的是 不要轻易改修改策略
         model.setLoginIp(null);
-        // 默认用户状态为启用
-        model.setEnable(DictType.NO_YES_YES.getValue());
+        // 导入账号需由管理员重置密码并启用
+        model.setEnable(enabled ? DictType.NO_YES_YES.getValue() : DictType.NO_YES_NO.getValue());
         // 默认未分配组织
         model.setIzExistOrg(DictType.NO_YES_NO.getValue());
 
@@ -151,7 +170,7 @@ public class UserServiceImpl extends CrudServiceImpl<UserMapper, SysUser, UserMo
         if(insertModel != null){
             String defRole = null;
             // 获得option 缓存中 角色编号
-            OptionsModel optionsModel = OptionsUtil.getOptionByCode("def_role");
+            OptionsModel optionsModel = defaultRoleOption();
             if(optionsModel != null){
                 defRole = optionsModel.getOptionValue();
             }
@@ -175,6 +194,10 @@ public class UserServiceImpl extends CrudServiceImpl<UserMapper, SysUser, UserMo
         }
 
         return insertModel;
+    }
+
+    protected OptionsModel defaultRoleOption() {
+        return OptionsUtil.getOptionByCode("def_role");
     }
 
     @Override

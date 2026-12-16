@@ -36,6 +36,8 @@ public interface IDictDetailService extends CrudServiceInterface<SysDictDetail, 
      */
     boolean delByParent(String parentId);
 
+    void renameType(String typeId, String oldCode, String newCode);
+
     /**
      * 根据字典类型编号 查询出所有字典
      *

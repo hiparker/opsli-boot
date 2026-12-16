@@ -164,47 +164,16 @@ public class MenuServiceImpl extends CrudServiceImpl<MenuMapper, SysMenu, MenuMo
                 StrUtil.join(",",
                         newParentModel.getParentIds(), model.getId()), ',');
 
-        // 判断 上级是否发生变更 如果发生变更 则当前菜单 继承上级菜单的 label
-        if(!sourceModel.getParentId().equals(model.getParentId())){
+        boolean moved = !sourceModel.getParentId().equals(model.getParentId());
+        if (moved) {
+            if (newParentModel.getParentIds().equals(ordParentIds)
+                    || newParentModel.getParentIds().startsWith(ordParentIds + ",")) {
+                throw new ServiceException(SystemMsg.EXCEPTION_MENU_HANDLE_SELF);
+            }
             model.setParentIds(newParentIds);
             model.setLabel(newParentModel.getLabel());
-
-            // 查询所有受影响的子集菜单 批量修改子类的parentIds
-            QueryWrapper<SysMenu> findChildWrapper = new QueryWrapper<>();
-            findChildWrapper.likeRight("parent_ids", ordParentIds);
-            List<SysMenu> menuList = this.list(findChildWrapper);
-            // 循环变更 parentIds
-            for (SysMenu sysMenu : menuList) {
-                String parentIds = sysMenu.getParentIds();
-                if(StringUtils.isBlank(parentIds)){
-                    parentIds = newParentIds;
-                }else {
-                    parentIds = StrUtil.replace(parentIds, ordParentIds, newParentIds);
-                }
-                sysMenu.setParentIds(parentIds);
-                // 内部修改 防止版本行锁出现问题
-                sysMenu.setVersion(null);
-            }
-
-            this.saveOrUpdateBatch(menuList);
         }
-
-        // 如果 原始标签 与 当前标签发送变更 则逐级变更子类标签
-        if(!sourceModel.getLabel().equals(model.getLabel())){
-            // 查询所有受影响的子集菜单
-            QueryWrapper<SysMenu> findChildWrapper = new QueryWrapper<>();
-            findChildWrapper.likeRight("parent_ids", newParentIds);
-            List<MenuModel> menuList = super.transformTs2Ms(this.list(findChildWrapper));
-
-            // 刷新缓存
-            this.clearCache(menuList);
-
-            // 修改所有子集 label
-            UpdateWrapper<SysMenu> updateWrapper = new UpdateWrapper<>();
-            updateWrapper.set("label", model.getLabel());
-            updateWrapper.likeRight("parent_ids", newParentIds);
-            this.update(updateWrapper);
-        }
+        boolean relabel = model.getLabel() != null && !model.getLabel().equals(sourceModel.getLabel());
 
         // 容错处理
         // 如果根结点为0 且 为菜单类型 判断首位是否为 / 如果没有则自动加 /
@@ -215,12 +184,27 @@ public class MenuServiceImpl extends CrudServiceImpl<MenuMapper, SysMenu, MenuMo
             }
         }
 
+        // 本节点由带版本校验的更新处理。后代必须以完整 ID 加逗号开头
         MenuModel menuModel = super.update(model);
-        if(menuModel != null){
-            // 刷新缓存
-            this.clearCache(Collections.singletonList(model));
+        if (moved || relabel) {
+            String prefix = ordParentIds + ",";
+            var descendants = this.list(new QueryWrapper<SysMenu>().likeRight("parent_ids", prefix));
+            if (!descendants.isEmpty()) {
+                var change = new UpdateWrapper<SysMenu>().likeRight("parent_ids", prefix);
+                if (moved) {
+                    change.setSql("parent_ids = CONCAT({0}, SUBSTRING(parent_ids, {1}))",
+                            newParentIds, ordParentIds.length() + 1);
+                }
+                if (relabel) {
+                    change.set("label", model.getLabel());
+                }
+                if (!this.update(change)) {
+                    throw new ServiceException(CoreMsg.SQL_EXCEPTION_UPDATE);
+                }
+                this.clearCache(super.transformTs2Ms(descendants));
+            }
         }
-
+        this.clearCache(Collections.singletonList(model));
         return menuModel;
     }
 
@@ -443,7 +427,7 @@ public class MenuServiceImpl extends CrudServiceImpl<MenuMapper, SysMenu, MenuMo
      * 清除缓存
      * @param menuModelList 模型
      */
-    private void clearCache(List<MenuModel> menuModelList){
+    protected void clearCache(List<MenuModel> menuModelList){
         if(CollUtil.isEmpty(menuModelList)){
             return;
         }

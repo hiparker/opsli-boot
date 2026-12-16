@@ -15,14 +15,11 @@
  */
 package org.opsli.modulars.system.role.service.impl;
 
-import cn.hutool.core.collection.CollUtil;
-import cn.hutool.core.convert.Convert;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.google.common.collect.Lists;
 import org.apache.commons.lang3.StringUtils;
 import org.opsli.common.exception.ServiceException;
-import org.opsli.core.msg.CoreMsg;
 import org.opsli.core.utils.UserUtil;
 import org.opsli.modulars.system.SystemMsg;
 import org.opsli.modulars.system.menu.entity.SysMenu;
@@ -35,6 +32,8 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 
@@ -62,63 +61,35 @@ public class RoleMenuRefServiceImpl extends ServiceImpl<RoleMenuRefMapper,SysRol
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean setPerms(String roleId, String[] permsIds) {
-        if(StringUtils.isEmpty(roleId)){
+        if (StringUtils.isBlank(roleId)) {
             throw new ServiceException(SystemMsg.EXCEPTION_ROLE_ID_NOT_NULL);
         }
-
-        if(permsIds != null && permsIds.length > 0){
-            // 删除已有权限
-            this.delPermsByRoleIds(Convert.toList(String.class, roleId));
-
+        // 缺失参数与显式清空必须区分，校验通过后才替换原有配置
+        if (permsIds == null || Arrays.stream(permsIds).anyMatch(StringUtils::isBlank)) {
+            throw new ServiceException(SystemMsg.EXCEPTION_ROLE_PERMS_ERROR);
+        }
+        this.delPermsByRoleIds(List.of(roleId));
+        if (permsIds.length != 0) {
             List<SysRoleMenuRef> list = Lists.newArrayListWithCapacity(permsIds.length);
-            for (String permsId : permsIds) {
-                SysRoleMenuRef entity = new SysRoleMenuRef();
+            for (String id : new LinkedHashSet<>(Arrays.asList(permsIds))) {
+                var entity = new SysRoleMenuRef();
                 entity.setRoleId(roleId);
-                entity.setMenuId(permsId);
+                entity.setMenuId(id);
                 list.add(entity);
             }
-            boolean ret = super.saveBatch(list);
-            if(ret){
-                // 清除缓存
-                this.clearCache(roleId);
+            if (!super.saveBatch(list)) {
+                throw new ServiceException(SystemMsg.EXCEPTION_ROLE_PERMS_ERROR);
             }
-            return ret;
         }
-
+        clearCache(roleId);
         return true;
     }
 
-    /**
-     * 兼容Vue3 设置权限
-     * @param roleId 角色ID
-     * @param permsIds 权限集合
-     * @return boolean
-     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean setPermsV2(String roleId, String[] permsIds) {
-        if(StringUtils.isEmpty(roleId)){
-            throw new ServiceException(SystemMsg.EXCEPTION_ROLE_ID_NOT_NULL);
-        }
-
-        // 删除已有权限
-        this.delPermsByRoleIds(Convert.toList(String.class, roleId));
-
-        List<SysRoleMenuRef> list = Lists.newArrayListWithCapacity(permsIds.length);
-        for (String permsId : permsIds) {
-            SysRoleMenuRef entity = new SysRoleMenuRef();
-            entity.setRoleId(roleId);
-            entity.setMenuId(permsId);
-            list.add(entity);
-        }
-        boolean ret = super.saveBatch(list);
-        if(ret){
-            // 清除缓存
-            this.clearCache(roleId);
-        }
-        return ret;
+        return setPerms(roleId, permsIds);
     }
-
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -142,47 +113,7 @@ public class RoleMenuRefServiceImpl extends ServiceImpl<RoleMenuRefMapper,SysRol
      * 清除缓存
      * @param roleId 角色ID
      */
-    private void clearCache(String roleId){
-        // 清空该角色下 用户缓存
-        List<String> userIdList = iUserRoleRefService.getUserIdListByRoleId(roleId);
-        if(CollUtil.isNotEmpty(userIdList)){
-            int cacheCount = 0;
-            for (String userId : userIdList) {
-                cacheCount += 6;
-                boolean tmp;
-                // 清空当期用户缓存角色、权限、菜单
-                tmp = UserUtil.refreshUserRoles(userId);
-                if(tmp){
-                    cacheCount--;
-                }
-                tmp = UserUtil.refreshUserAllPerms(userId);
-                if(tmp){
-                    cacheCount--;
-                }
-                tmp = UserUtil.refreshUserMenus(userId);
-                if(tmp){
-                    cacheCount--;
-                }
-                tmp = UserUtil.refreshUserOrgs(userId);
-                if(tmp){
-                    cacheCount--;
-                }
-                tmp = UserUtil.refreshUserDefRole(userId);
-                if(tmp){
-                    cacheCount--;
-                }
-                tmp = UserUtil.refreshUserDefOrg(userId);
-                if(tmp){
-                    cacheCount--;
-                }
-            }
-            // 判断删除状态
-            if(cacheCount != 0){
-                // 删除缓存失败
-                throw new ServiceException(CoreMsg.CACHE_DEL_EXCEPTION);
-            }
-        }
+    protected void clearCache(String roleId) {
+        UserUtil.refreshRoleAssignments(iUserRoleRefService.getUserIdListByRoleId(roleId));
     }
 }
-
-

@@ -30,6 +30,8 @@ import org.opsli.modulars.system.user.entity.SysUserWeb;
  */
 public interface IUserService extends CrudServiceInterface<SysUser, UserModel> {
 
+    void insertImported(UserModel model);
+
     /**
      * 根据 用户名 获得当前用户
      * @param username 用户名

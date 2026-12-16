@@ -127,7 +127,7 @@ public class SysOptionsServiceImpl extends CrudServiceImpl<SysOptionsMapper, Sys
 
         // 如果参数名称为空 则 默认为Code
         if(StringUtils.isEmpty(model.getOptionName())){
-            model.setOptionName(model.getOptionCode());
+            model.setOptionName(optionCode);
         }
 
         model = super.update(model);
@@ -160,6 +160,11 @@ public class SysOptionsServiceImpl extends CrudServiceImpl<SysOptionsMapper, Sys
             resourceDataDict.put(option.getOptionCode(), option);
         }
 
+        for (String code : params.keySet()) {
+            if (!resourceDataDict.containsKey(code)) {
+                throw new ServiceException(SystemMsg.EXCEPTION_OPTIONS_UPDATE.getCode(), "未找到系统参数 " + code);
+            }
+        }
         List<OptionsModel> updateOptionsModelList = new ArrayList<>();
         // 循环修改
         for (Map.Entry<String, String> entry : params.entrySet()) {
@@ -167,9 +172,6 @@ public class SysOptionsServiceImpl extends CrudServiceImpl<SysOptionsMapper, Sys
             String value = entry.getValue();
 
             SysOptions options = resourceDataDict.get(key);
-            if(null == options){
-                options = new SysOptions();
-            }
 
             // 如果是 排除字段 且 传入参数为空 则 不处理
             if(DictType.NO_YES_YES.getValue().equals(options.getIzExclude())
@@ -184,7 +186,9 @@ public class SysOptionsServiceImpl extends CrudServiceImpl<SysOptionsMapper, Sys
             options.setIzLock(DictType.NO_YES_YES.getValue());
 
             // 更新
-            this.saveOrUpdate(options);
+            if (!this.updateById(options)) {
+                throw new ServiceException(CoreMsg.SQL_EXCEPTION_UPDATE_CONFLICT);
+            }
 
             updateOptionsModelList.add(transformT2M(options));
         }

@@ -18,6 +18,7 @@ package org.opsli.modulars.system.dict.service.impl;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.convert.Convert;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.google.common.collect.Lists;
 import org.apache.commons.lang3.StringUtils;
 import org.opsli.api.wrapper.system.dict.DictDetailModel;
@@ -77,16 +78,9 @@ public class DictDetailServiceImpl extends CrudServiceImpl<DictDetailMapper, Sys
         }
 
         DictDetailModel ret = super.insert(model);
-        if(ret != null){
-            List<DictDetailModel> listByTypeCode = this.findListByTypeCode(ret.getTypeCode());
-            if(CollUtil.isNotEmpty(listByTypeCode)){
-                // 删除缓存
-                this.clearCache(Collections.singletonList(
-                        ret.getTypeCode()
-                ));
-            }
+        if (ret != null) {
+            this.clearCache(Collections.singletonList(ret.getTypeCode()));
         }
-
         return ret;
     }
 
@@ -111,15 +105,13 @@ public class DictDetailServiceImpl extends CrudServiceImpl<DictDetailMapper, Sys
 
         DictDetailModel ret = super.update(model);
         if(ret != null){
-            List<DictDetailModel> listByTypeCode = this.findListByTypeCode(oldModel.getTypeCode());
-            if(CollUtil.isNotEmpty(listByTypeCode)){
-                // 删除缓存
-                this.clearCache(Collections.singletonList(
-                        oldModel.getTypeCode()
-                ));
+            var codes = new HashSet<String>();
+            codes.add(oldModel.getTypeCode());
+            if (StringUtils.isNotBlank(ret.getTypeCode())) {
+                codes.add(ret.getTypeCode());
             }
+            this.clearCache(new ArrayList<>(codes));
         }
-
         return ret;
     }
 
@@ -170,6 +162,9 @@ public class DictDetailServiceImpl extends CrudServiceImpl<DictDetailMapper, Sys
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean deleteAll(String[] ids) {
+        if (ids == null || ids.length == 0) {
+            return false;
+        }
         QueryBuilder<SysDictDetail> queryBuilder = new GenQueryBuilder<>();
         QueryWrapper<SysDictDetail> queryWrapper = queryBuilder.build();
         List<?> idList = Convert.toList(ids);
@@ -185,7 +180,7 @@ public class DictDetailServiceImpl extends CrudServiceImpl<DictDetailMapper, Sys
                     typeCodes.add(sysDictDetail.getTypeCode());
                 }
 
-                List<String> typeCodeList = Lists.newArrayListWithCapacity(typeCodes.size());
+                List<String> typeCodeList = new ArrayList<>(typeCodes);
 
                 // 删除缓存
                 this.clearCache(typeCodeList);
@@ -203,6 +198,9 @@ public class DictDetailServiceImpl extends CrudServiceImpl<DictDetailMapper, Sys
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean deleteAll(Collection<DictDetailModel> models) {
+        if (CollUtil.isEmpty(models)) {
+            return false;
+        }
 
         QueryBuilder<SysDictDetail> queryBuilder = new GenQueryBuilder<>();
         QueryWrapper<SysDictDetail> queryWrapper = queryBuilder.build();
@@ -225,7 +223,7 @@ public class DictDetailServiceImpl extends CrudServiceImpl<DictDetailMapper, Sys
                     typeCodes.add(sysDictDetail.getTypeCode());
                 }
 
-                List<String> typeCodeList = Lists.newArrayListWithCapacity(typeCodes.size());
+                List<String> typeCodeList = new ArrayList<>(typeCodes);
 
                 // 删除缓存
                 this.clearCache(typeCodeList);
@@ -233,6 +231,18 @@ public class DictDetailServiceImpl extends CrudServiceImpl<DictDetailMapper, Sys
         }
 
         return ret;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void renameType(String typeId, String oldCode, String newCode) {
+        if (oldCode.equals(newCode)) {
+            return;
+        }
+        // 更新关联编号的同时递增版本，防止旧表单把明细改回原编号
+        this.update(new UpdateWrapper<SysDictDetail>().eq("type_id", typeId)
+                .set("type_code", newCode).setSql("version = version + 1"));
+        clearCache(List.of(oldCode, newCode));
     }
 
     /**
@@ -324,7 +334,7 @@ public class DictDetailServiceImpl extends CrudServiceImpl<DictDetailMapper, Sys
      * 清除缓存
      * @param typeCodeList 类型编号集合
      */
-    private void clearCache(List<String> typeCodeList) {
+    protected void clearCache(List<String> typeCodeList) {
         // 删除缓存
         if (CollUtil.isNotEmpty(typeCodeList)) {
             int cacheCount = 0;

@@ -11,13 +11,13 @@
         ${ew.customSqlSegment}
     </select>
 
-    <select id="hasUse" parameterType="SysOrg" resultType="Integer">
-        select
-            count(0)
+    <select id="hasUse" parameterType="SysOrg" resultType="Integer" flushCache="true" useCache="false">
+        select 1
         from
         sys_user_org_ref ref
-        left join sys_user u on u.id = ref.user_id
+        join sys_user u on u.id = ref.user_id
         ${ew.customSqlSegment}
+        limit 1 for update
     </select>
 
 </mapper>

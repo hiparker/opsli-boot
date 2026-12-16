@@ -38,7 +38,7 @@ public class RoleModel extends ApiWrapper {
 
     /** 角色编码 */
     @Schema(description = "角色编码")
-    @ExcelProperty(value = "角色编码", order = 1)
+    @ExcelProperty(value = "角色编码", index = 0)
     @ExcelInfo
     @Validator({ValidatorType.IS_NOT_NULL, ValidatorType.IS_GENERAL})
     @ValidatorLenMax(50)
@@ -46,7 +46,7 @@ public class RoleModel extends ApiWrapper {
 
     /** 角色名称 */
     @Schema(description = "角色编码")
-    @ExcelProperty(value = "角色编码", order = 2)
+    @ExcelProperty(value = "角色名称", index = 1)
     @ExcelInfo
     @Validator({ValidatorType.IS_NOT_NULL, ValidatorType.IS_GENERAL_WITH_CHINESE})
     @ValidatorLenMax(50)

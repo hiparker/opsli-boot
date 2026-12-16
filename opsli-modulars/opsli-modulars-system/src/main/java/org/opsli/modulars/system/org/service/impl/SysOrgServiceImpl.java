@@ -17,7 +17,6 @@ package org.opsli.modulars.system.org.service.impl;
 
 
 import cn.hutool.core.collection.CollUtil;
-import cn.hutool.core.convert.Convert;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
@@ -49,7 +48,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -68,6 +71,7 @@ public class SysOrgServiceImpl extends CrudServiceImpl<SysOrgMapper, SysOrg, Sys
     private static final String TOP_PARENT_ID = "0";
     /** 分割符 */
     private static final String DELIMITER = ",";
+    private static final int SUBTREE_BATCH_SIZE = 500;
 
     @Autowired(required = false)
     private SysOrgMapper mapper;
@@ -238,35 +242,65 @@ public class SysOrgServiceImpl extends CrudServiceImpl<SysOrgMapper, SysOrg, Sys
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean delete(String id) {
-        if(StringUtils.isEmpty(id)){
-            return false;
-        }
+        return deleteAll(new String[]{id});
+    }
 
-        // 如果有组织还在被引用 则不允许操作该组织
-        this.validationUsedByDel(Collections.singletonList(id));
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean delete(SysOrgModel model) {
+        return model != null && delete(model.getId());
+    }
 
-        // 先删除子数据
-        this.deleteByParentId(id);
-
-        return super.delete(id);
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean deleteAll(Collection<SysOrgModel> models) {
+        return CollUtil.isNotEmpty(models) && deleteAll(models.stream().map(SysOrgModel::getId).toArray(String[]::new));
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean deleteAll(String[] ids) {
-        if(ArrayUtils.isEmpty(ids)){
+        if (ArrayUtils.isEmpty(ids) || Arrays.stream(ids).anyMatch(StringUtils::isBlank)) {
             return false;
         }
-
-        // 如果有组织还在被引用 则不允许操作该组织
-        this.validationUsedByDel(Convert.toList(String.class, ids));
-
-        // 先删除子数据
-        for (String id : ids) {
-            this.deleteByParentId(id);
+        List<String> subtree = collectSubtree(Arrays.asList(ids));
+        for (var batch : Lists.partition(subtree, SUBTREE_BATCH_SIZE)) {
+            validationUsedByDel(batch);
         }
+        for (var batch : Lists.partition(subtree, SUBTREE_BATCH_SIZE)) {
+            if (mapper.deleteByIds(batch) != batch.size()) {
+                throw new ServiceException(CoreMsg.SQL_EXCEPTION_DELETE);
+            }
+        }
+        return true;
+    }
 
-        return super.deleteAll(ids);
+    // 逐层查询并锁定可见节点，父子同时选中时只处理一次
+    private List<String> collectSubtree(List<String> roots) {
+        var seen = new LinkedHashSet<String>();
+        var frontier = new ArrayList<>(new LinkedHashSet<>(roots));
+        String column = "id";
+        while (!frontier.isEmpty()) {
+            var next = new ArrayList<String>();
+            for (var batch : Lists.partition(frontier, SUBTREE_BATCH_SIZE)) {
+                var nodes = super.findList(new QueryWrapper<SysOrg>().select("id").in(column, batch)
+                        .orderByAsc("id").last("FOR UPDATE"));
+                // 仅比较数量，不将不可见的子节点加入删除范围
+                long expected = "id".equals(column) ? batch.size()
+                        : mapper.selectCount(new QueryWrapper<SysOrg>().in("parent_id", batch));
+                if (nodes.size() != expected) {
+                    throw new ServiceException(CoreMsg.SQL_EXCEPTION_DELETE);
+                }
+                for (SysOrg node : nodes) {
+                    if (seen.add(node.getId())) {
+                        next.add(node.getId());
+                    }
+                }
+            }
+            frontier = next;
+            column = "parent_id";
+        }
+        return new ArrayList<>(seen);
     }
 
     /**
@@ -317,24 +351,6 @@ public class SysOrgServiceImpl extends CrudServiceImpl<SysOrgMapper, SysOrg, Sys
             super.updateById(sysOrg);
             // 逐级删除子数据
             this.updateChildrenParentIdsByParentId(sysOrg.getId());
-        }
-    }
-
-    /**
-     * 逐级删除子数据
-     * @param parentId 父级ID
-     */
-    @Transactional(rollbackFor = Exception.class)
-    public void deleteByParentId(String parentId) {
-        QueryBuilder<SysOrg> queryBuilder = new GenQueryBuilder<>();
-        QueryWrapper<SysOrg> queryWrapper = queryBuilder.build();
-        queryWrapper.eq(
-                FieldUtil.humpToUnderline(MyBatisConstants.FIELD_PARENT_ID), parentId);
-        List<SysOrg> entityList = super.findList(queryWrapper);
-        for (SysOrg sysOrg : entityList) {
-            super.delete(sysOrg.getId());
-            // 逐级删除子数据
-            this.deleteByParentId(sysOrg.getId());
         }
     }
 
@@ -395,7 +411,7 @@ public class SysOrgServiceImpl extends CrudServiceImpl<SysOrgMapper, SysOrg, Sys
             return;
         }
 
-        // 如果有租户还在被引用 则不允许删除该租户
+        // 只检查仍有效的用户绑定
         QueryWrapper<SysOrg> queryWrapper = new QueryWrapper<>();
         queryWrapper.eq("u.deleted", DictType.NO_YES_NO.getValue());
         queryWrapper.in("ref.org_id",

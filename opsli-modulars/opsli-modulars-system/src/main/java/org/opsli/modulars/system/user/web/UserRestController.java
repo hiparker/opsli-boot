@@ -626,6 +626,24 @@ public class UserRestController extends BaseRestController<SysUser, UserModel, I
         super.excelExport(certificate, response);
     }
 
+    @Override
+    protected Class<UserImportModel> importType() {
+        return UserImportModel.class;
+    }
+
+    @Override
+    protected void saveImportBatch(List<UserModel> batch, List<Integer> rowNumbers) {
+        for (int i = 0; i < batch.size(); i++) {
+            UserImportModel model = (UserImportModel) batch.get(i);
+            model.setUsername(model.getLoginName());
+            try {
+                IService.insertImported(model);
+            } catch (ServiceException ex) {
+                throw new ServiceException(ex.getCode(), "Excel 第 " + rowNumbers.get(i) + " 行，" + ex.getMessage(), ex);
+            }
+        }
+    }
+
     /**
      * 用户信息 Excel 导入
      * @param request 文件流 request
@@ -660,13 +678,13 @@ public class UserRestController extends BaseRestController<SysUser, UserModel, I
             throw new ServiceException(TokenMsg.EXCEPTION_LOGIN_TENANT_NOT_USABLE);
         }
 
-        // 被切换租户的 管理员用户 取一个
-        SysUser isSwitchedUser = IService.getOne(new QueryWrapper<SysUser>()
+        // getOne 会额外追加 LIMIT 2，单条限制只在这里设置一次
+        SysUser isSwitchedUser = IService.list(new QueryWrapper<SysUser>()
                 .eq("iz_tenant_admin", DictType.NO_YES_YES.getValue())
                 .eq(FieldUtil.humpToUnderline(MyBatisConstants.FIELD_DELETE_LOGIC), DictType.NO_YES_NO.getValue())
                 .eq(FieldUtil.humpToUnderline(MyBatisConstants.FIELD_TENANT), tenantId)
                 .last("limit 1")
-        );
+        ).stream().findFirst().orElse(null);
 
         if (isSwitchedUser == null){
             // 此租户不存在管理员，不能切换
