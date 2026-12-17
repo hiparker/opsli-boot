@@ -345,25 +345,6 @@
 
         <!-- ———————————————————— 集成工具 - 结束 ———————————————————— -->
 
-        <!-- ———————————————————— OSS云存储 - 开始 ———————————————————— -->
-        <!-- 又拍云 USS -->
-        <dependency>
-            <groupId>com.upyun</groupId>
-            <artifactId>java-sdk</artifactId>
-            <version>4.2.3</version>
-            <scope>provided</scope>
-            <optional>true</optional>
-            <exclusions>
-                <exclusion>
-                    <groupId>junit</groupId>
-                    <artifactId>junit</artifactId>
-                </exclusion>
-            </exclusions>
-        </dependency>
-
-        <!-- 阿里云 OSS -->
-        <!-- ———————————————————— OSS云存储 - 结束 ———————————————————— -->
-
     </dependencies>
 
 

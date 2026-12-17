@@ -15,6 +15,19 @@
     <version>${project.parent.version}</version>
 
     <dependencies>
+        <!-- 又拍云 USS -->
+        <dependency>
+            <groupId>com.upyun</groupId>
+            <artifactId>java-sdk</artifactId>
+            <version>4.2.3</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>junit</groupId>
+                    <artifactId>junit</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+
         <!-- 需要使用着两个版本 来引入对应的模块和插件 -->
         <!-- 基础版本 ${base.version} -->
         <!-- 插件版本 ${plugins.version} -->
