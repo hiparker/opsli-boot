@@ -1,4 +1,4 @@
-# OPSLI 快速开发平台 (v3.0)
+# OPSLI 快速开发平台 (v3.0.1)
 <div align="center">
  <img width="500" src="https://gitee.com/hiparker/opsli-ui/raw/master/repository-images/logo.png"/>
  <br/> <br/>
@@ -57,6 +57,16 @@
 默认运行单元测试和本地集成测试，使用内存数据库，无需连接业务库。仅在独立压测环境中执行 `./mvnw -pl opsli-modulars/opsli-modulars-system -am -Dtest=LimiterLoadIT -Dsurefire.failIfNoSpecifiedTests=false test`，该命令会向本机 8080 端口发出 1000 次请求
 
 MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注册一次。编辑数据时请回传查询得到的 `version`，若收到业务码 `10107`，请刷新数据并核对修改，避免直接重试。旧客户端不传 `version` 仍可更新，这类写入无法检测并发修改
+
+### v3.0.1 生成器和上传修复
+
+先更新所有后端实例，再更新前端，升级期间暂停使用同步功能，避免旧实例执行删表重建。本次修复无需迁移业务库，已安装的 React 模板无需重复安装
+
+- 同步权限仍为 `dev_generator_sync`。先 POST `/api/v1/generator/table/syncPreview?id=...`，核对 `tableName`、`operation` 和 `columns`，确认后 POST `/api/v1/generator/table/sync`，同时传入查询参数 `id` 和预览返回的 `fingerprint`。旧客户端只传 ID 无法同步
+- MySQL 仅支持建表和追加可空列。已有表不改字段、注释、索引、默认值或列顺序。删除、改名、改变字段类型或约束、新增非空列会阻止本次变更，需单独审核迁移。表和字段名限制为 1 至 64 个英文字母、数字或下划线
+- MySQL 表结构变更与状态更新无法一起回滚。预览过期或写入中断时，先核对实际库表，再重新预览。若结构已一致，可仅更新同步状态
+- 核心模块显式依赖又拍云 SDK。使用正常构建的启动 JAR 即可加载本地和又拍云存储实现，仍需按实际存储提供方配置路径或凭据
+- 生成代码时排除由 MySQL 自动初始化和更新、且未配置展示、查询或显式校验的隐藏时间戳。已导出的旧代码需重新生成并审核差异后合并，参见[生成样例编译检查](db-file/2.2-springboot3/react/README.md#验证生成的汽车模块)
 
 ### 已有环境升级
 
