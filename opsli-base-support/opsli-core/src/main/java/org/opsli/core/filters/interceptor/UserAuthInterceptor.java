@@ -19,7 +19,7 @@ import jakarta.validation.constraints.NotNull;
 import lombok.extern.slf4j.Slf4j;
 import org.opsli.core.holder.UserContextHolder;
 import org.opsli.core.utils.UserTokenUtil;
-import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.AsyncHandlerInterceptor;
 import org.springframework.web.servlet.resource.ResourceHttpRequestHandler;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -32,12 +32,14 @@ import jakarta.servlet.http.HttpServletResponse;
  * @date 2021年12月22日16:35:20
  */
 @Slf4j
-public class UserAuthInterceptor implements HandlerInterceptor {
+public class UserAuthInterceptor implements AsyncHandlerInterceptor {
 
     @Override
     public boolean preHandle(
             @NotNull HttpServletRequest request, @NotNull HttpServletResponse response, @NotNull Object handler){
 
+        // Bind only this dispatch's credential, even when Tomcat reuses an async request thread.
+        UserContextHolder.clear();
         if (handler instanceof ResourceHttpRequestHandler) {
             return true;
         }
@@ -50,6 +52,13 @@ public class UserAuthInterceptor implements HandlerInterceptor {
         }
 
         return true;
+    }
+
+    @Override
+    public void afterConcurrentHandlingStarted(
+            @NotNull HttpServletRequest request, @NotNull HttpServletResponse response, @NotNull Object handler) {
+        // afterCompletion runs on the final dispatch, which may use a different thread.
+        UserContextHolder.clear();
     }
 
     @Override
