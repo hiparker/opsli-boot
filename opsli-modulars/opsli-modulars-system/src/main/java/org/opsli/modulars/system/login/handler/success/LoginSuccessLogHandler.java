@@ -16,6 +16,7 @@
 package org.opsli.modulars.system.login.handler.success;
 
 import lombok.AllArgsConstructor;
+import org.opsli.modulars.system.inbox.InboxService;
 import org.opsli.api.wrapper.system.logs.LoginLogsModel;
 import org.opsli.api.wrapper.system.user.UserModel;
 import org.opsli.common.enums.LoginFromEnum;
@@ -40,6 +41,7 @@ import jakarta.servlet.http.HttpServletResponse;
 public class LoginSuccessLogHandler implements LoginAccessSuccessListener {
 
     private final SpringSecurityEventBus springSecurityEventBus;
+    private final InboxService inbox;
 
     @Override
     public void handle(
@@ -63,6 +65,7 @@ public class LoginSuccessLogHandler implements LoginAccessSuccessListener {
         userLoginModel.setLoginFrom(loginFrom.getType());
 
         springSecurityEventBus.post(userLoginModel);
+        inbox.deliver(userModel, "login", "账号登录提醒", "你的账号刚刚成功登录，如非本人操作，请及时修改密码并联系管理员");
     }
 
 }
