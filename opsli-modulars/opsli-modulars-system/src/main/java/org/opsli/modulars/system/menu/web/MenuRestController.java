@@ -58,6 +58,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.prepost.PreAuthorize;
 
 import java.util.List;
+import java.util.ArrayList;
+import org.springframework.security.core.context.SecurityContextHolder;
 import java.util.Map;
 
 
@@ -126,11 +128,17 @@ public class MenuRestController extends BaseRestController<SysMenu, MenuModel, I
      */
     @Operation(summary = "当前登陆用户菜单")
     @Override
-    public ResultWrapper<?> findMenuTree() {
+    public ResultWrapper<?> findMenuTree(boolean messageMenu) {
         UserModel user = UserUtil.getUser();
 
         // 获得用户 对应菜单
-        List<MenuModel> menuModelList = UserUtil.getMenuListByUserId(user.getId());
+        List<MenuModel> menuModelList = new ArrayList<>(UserUtil.getMenuListByUserId(user.getId()));
+        // These routes are only implemented by clients that request them. Never modify cached menus.
+        if (messageMenu && menuModelList.stream().noneMatch(m -> "/messages".equals(m.getUrl()))) {
+            boolean manage = SecurityContextHolder.getContext().getAuthentication().getAuthorities().stream()
+                    .anyMatch(a -> "system_notice_manage".equals(a.getAuthority()));
+            addMessageMenu(menuModelList, manage);
+        }
 
         // 这里有坑 如果 为 菜单数据 且 组件(Component)地址为空 不会跳转到主页 也不报错
         // 修复菜单问题导致无法跳转主页
@@ -146,6 +154,32 @@ public class MenuRestController extends BaseRestController<SysMenu, MenuModel, I
         return ResultWrapper.getSuccessResultWrapper(treeNodes);
     }
 
+
+    private static void addMessageMenu(List<MenuModel> menus, boolean manage) {
+        MenuModel group = messageItem("messages", "消息管理", "0", 2);
+        group.setComponent("Layout");
+        group.setIcon("bell");
+        group.setUrl("/messages");
+        menus.add(group);
+        if (manage) {
+            menus.add(messageItem("notices", "通知公告", group.getId(), 1));
+            menus.add(messageItem("templates", "消息模板", group.getId(), 2));
+            menus.add(messageItem("sent", "发送记录", group.getId(), 3));
+        }
+        menus.add(messageItem("inbox", "我的消息", group.getId(), 4));
+    }
+
+    private static MenuModel messageItem(String key, String title, String parent, int order) {
+        MenuModel item = new MenuModel();
+        item.setId("opsli-message-" + key);
+        item.setParentId(parent);
+        item.setMenuName(title);
+        item.setUrl(key);
+        item.setComponent("messages/" + key);
+        item.setType(MenuConstants.MENU);
+        item.setSortNo(order);
+        return item;
+    }
 
     /**
      * 懒加载菜单

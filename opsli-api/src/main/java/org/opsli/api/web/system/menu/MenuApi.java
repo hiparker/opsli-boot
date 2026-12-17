@@ -80,7 +80,11 @@ public interface MenuApi {
      * @return ResultWrapper
      */
     @PostMapping("/findMenuTree")
-    ResultWrapper<?> findMenuTree();
+    ResultWrapper<?> findMenuTree(@RequestParam(value = "messageMenu", defaultValue = "false") boolean messageMenu);
+
+    default ResultWrapper<?> findMenuTree() {
+        return findMenuTree(false);
+    }
 
 
     /**
