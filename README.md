@@ -1,4 +1,4 @@
-# OPSLI 快速开发平台 (v3.0.1)
+# OPSLI 快速开发平台 (v3.1.0)
 <div align="center">
  <img width="500" src="https://gitee.com/hiparker/opsli-ui/raw/master/repository-images/logo.png"/>
  <br/> <br/>
@@ -10,7 +10,7 @@
 
 > OPSLI 是一款低代码快速开发平台，零代码开发，致力于做更简洁的后台管理系统！
 
-> **OPSLI v3.0** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
+> **OPSLI v3.1.0** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
 
 ## 地址
 
@@ -23,7 +23,7 @@
 
 ## 技术选型
 
-### 前端（`opsli-ui` v3.0）
+### 前端（`opsli-ui` v3.1.0）
 
 - **React 18.3 + TypeScript 5.9 + Vite 8** 双前端工作台：
   - `opsli-arco`（Arco Design 2）
@@ -57,6 +57,59 @@
 默认运行单元测试和本地集成测试，使用内存数据库，无需连接业务库。仅在独立压测环境中执行 `./mvnw -pl opsli-modulars/opsli-modulars-system -am -Dtest=LimiterLoadIT -Dsurefire.failIfNoSpecifiedTests=false test`，该命令会向本机 8080 端口发出 1000 次请求
 
 MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注册一次。编辑数据时请回传查询得到的 `version`，若收到业务码 `10107`，请刷新数据并核对修改，避免直接重试。旧客户端不传 `version` 仍可更新，这类写入无法检测并发修改
+
+### v3.1.0 个人消息中心
+
+升级顺序为个人消息表 → 通知公告增量 → 全部后端实例 → 两套 React 前端
+
+已有数据库先执行 [3.1.0-inbox.sql](db-file/2.2-springboot3/3.1.0-inbox.sql)，已经有个人消息表的环境直接执行下一步。然后执行 [3.1.0-notice.sql](db-file/2.2-springboot3/3.1.0-notice.sql)，新建 `sys_notice_document`，早期公告库重跑该脚本可补齐可空的 `published_by` 发送人字段。在 `sys_inbox_message` 追加可空的公告编号、隐藏时间和唯一索引，并在组织机构下登记管理权限。更新前备份，已有库请勿重放初始化 SQL 或切换数据目录
+
+全新空库使用 [2.2-springboot3/Dockerfile](db-file/2.2-springboot3/Dockerfile) 构建时已包含初始化和两份增量，启动 MySQL 时设置 `MYSQL_DATABASE` 为实际库名。仓库的 `docker-compose-server.yml` 仍指向旧的 `2.0版本` 构建目录，不会自动执行增量
+
+登录成功、带操作日志注解的批量删除成功和 Excel 附件生成后会写入个人通知。通知只包含事件摘要，不写入请求参数、文件或下载凭证。通知写入失败会记录服务端告警，不重试业务操作。消息时间使用北京时间
+
+登录后访问 `/api/v1/system/inbox`，GET `/unread` 读取未读数，GET `/page` 通过 `page`、`size`、`unread` 分页筛选，每页最多 5 条。POST `/read`、`/delete` 接收 `id`，POST `/read-all` 接收列表最新消息 ID `through`，保留之后到达的未读消息。接收者取原始登录账号，租户取当前切换租户或所属租户。演示模式沿用已有写入限制
+
+### v3.1.0 通知公告与业务发送
+
+- 使用角色菜单授权中的「组织机构 → 通知公告管理」分配 `system_notice_manage`。该权限可以查看本租户接收人、模板、公告和阅读名单，以及面向本租户全员发布。增量不向普通角色自动授权。沿用旧 Redis 的升级环境需按现有权限刷新流程使相关账号的权限缓存失效并重新登录，检查 `getInfo` 的 `perms`
+- `POST /api/v1/system/menu/findMenuTree?messageMenu=true` 在本次响应中加入「消息管理」。所有登录用户均有「我的消息」，有管理权限时另有「通知公告」「消息模板」「发送记录」。不修改菜单缓存或任何角色授权。未带此参数的客户端沿用原菜单
+- `GET /api/v1/system/notice/records?state=sent&page=1&q=` 按租户和标题查询已发送记录，状态支持 `sent`、`published`、`withdrawn`，每页 5 条。返回公告、原发送时间、发送人、接收数和已读数。旧记录没有发布人时返回空值，不以撤回人代替
+- 管理接口基址为 `/api/v1/system/notice`。草稿和模板用 POST `/save` 创建或编辑，更新和删除均校验版本。GET `/list` 按状态、标题分页，GET `/options` 搜索当前租户启用用户、角色、部门。POST `/resolve` 将模板渲染为可编辑的纯文本
+- GET `/preview` 传入草稿 `id` 和 `version`，核实人数后将两者和返回的 `fingerprint` 作为参数 POST 到 `/publish`。重复发布、版本冲突、收件名单变化均被拒绝。发布结果和个人收件记录在同一事务内写入。POST `/withdraw` 撤回，已送达的内容可能已被阅读
+- GET `/stats?id=1&filter=unread&page=1` 返回应收、已读人数及个人阅读状态，可用 `all`、`read`、`unread`。按用户标记已读的时间统计，个人删除、管理员撤回均保留回执
+- SSE 订阅 `GET /api/v1/system/inbox/stream` 使用登录请求头 `T-Authorization`，事件仅提示客户端刷新，不传递正文或令牌。每 20 秒发送心跳，连接 5 分钟后重新鉴权。反向代理应支持流式传输，保留请求头并尊重 `X-Accel-Buffering: no`，读取超时需大于心跳间隔。SSE 仅通知同一后端实例的连接，其他实例和断线期间由最多每分钟一次的前台轮询补齐
+
+业务模块可以注入 `org.opsli.api.web.system.inbox.NotificationSender` 并调用 `send(Request)`，也可以用同一登录身份 POST JSON 到 `/api/v1/system/notice/send`。两者均校验管理权限并从当前身份取得租户。调用直接发布，每次调用生成独立公告，请勿盲目重试
+
+```json
+{
+  "title": "维护通知",
+  "content": "周五晚 22 点进行维护",
+  "audience": { "type": "user", "ids": ["123"] }
+}
+```
+
+`type` 可选 `user`、`role`、`org`、`all`，指定对象时传入 1 至 100 个字符串 ID，部门仅含直属成员，多个对象取并集。全员显式传入 `"type": "all", "ids": []`，按当前租户启用且未删除的账号投递。统一接口也可使用已保存模板，示例中模板正文为 `{{date}} 进行维护`
+
+```json
+{
+  "templateId": "42",
+  "templateVersion": 1,
+  "variables": { "date": "周五晚 22 点" },
+  "audience": { "type": "role", "ids": ["123"] }
+}
+```
+
+变量名由英文字母开头，可含数字和下划线，最长 32 位。模板只执行文本替换，替换后标题和正文分别限制为 120 和 500 字。返回 `data.id` 和 `data.recipients` 供后续跟踪
+
+### v3.1.0 工作台活动摘要
+
+新增 `GET /api/v1/system/op-logs/recent`，沿用行为日志查询权限 `system_op_logs_select` 和服务层租户过滤。接口不接收分页、排序或租户参数，按创建时间和 ID 降序返回最多 5 条记录，不执行总数查询
+
+`data` 为数组，每项包含 `id`、`description`、`operationType`、`operator` 和 `createTime`。操作人优先显示真实姓名，空白时使用账号。工作台不读取请求参数和返回值，完整日志仍使用原分页接口
+
+工作台摘要接口沿用原日志表。完整升级 v3.1.0 需先执行上方消息表增量
 
 ### v3.0.1 生成器和上传修复
 
