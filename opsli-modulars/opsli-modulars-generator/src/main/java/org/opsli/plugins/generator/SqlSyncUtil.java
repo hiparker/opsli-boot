@@ -21,6 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.opsli.core.utils.SpringContextHolder;
 import org.opsli.modulars.generator.table.wrapper.GenTableAndColumnModel;
 import org.opsli.plugins.generator.enums.DataBaseType;
+import org.opsli.plugins.generator.exception.GeneratorException;
 import org.springframework.context.annotation.Configuration;
 
 import java.lang.reflect.Modifier;
@@ -64,23 +65,11 @@ public class SqlSyncUtil {
         }
     }
 
-    /**
-     * 执行
-     * @param model 模型
-     */
-    public static void execute(GenTableAndColumnModel model){
-        if(model == null){
-            return;
+    public static SyncStrategy strategy(GenTableAndColumnModel model) {
+        SyncStrategy strategy = HANDLER_MAP.get(DataBaseType.getDbType(model.getJdbcType()));
+        if (strategy == null) {
+            throw new GeneratorException(50102, "该数据库类型不支持同步");
         }
-
-        // 获得数据库类型 枚举
-        String jdbcType = model.getJdbcType();
-        DataBaseType dbType = DataBaseType.getDbType(jdbcType);
-
-        SyncStrategy syncStrategy = HANDLER_MAP.get(dbType);
-        if(syncStrategy != null){
-            syncStrategy.execute(model);
-        }
+        return strategy;
     }
-
 }

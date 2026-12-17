@@ -61,7 +61,7 @@ public interface IGenTableService extends CrudServiceInterface<GenTable, GenTabl
      * 更新同步状态 为 已同步
      * @param id ID
      */
-    void renewSyncState(String id);
+    void renewSyncState(String id, Integer version);
 
     /**
      * 获得当前 生成器中所有表名

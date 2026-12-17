@@ -86,7 +86,7 @@ public class GenTableServiceImpl extends CrudServiceImpl<GenTableMapper, GenTabl
                     DictType.NO_YES_NO.getValue());
         }
 
-        // 默认旧表名称为当前新增名称（用于删除表操作）
+        // 记录原表名，防止同步时误把改名当成新建
         model.setOldTableName(model.getTableName());
 
         return super.insert(model);
@@ -113,8 +113,8 @@ public class GenTableServiceImpl extends CrudServiceImpl<GenTableMapper, GenTabl
         model.setIzSync(
                 DictType.NO_YES_NO.getValue());
 
-        // 默认旧表名称为 修改前表名 便于改表后删除操作
-        model.setOldTableName(oldModel.getTableName());
+        // 保留原表名，连续编辑也不能绕过改名检查
+        model.setOldTableName(StringUtils.defaultIfBlank(oldModel.getOldTableName(), oldModel.getTableName()));
 
         return super.update(model);
     }
@@ -190,8 +190,11 @@ public class GenTableServiceImpl extends CrudServiceImpl<GenTableMapper, GenTabl
     }
 
     @Override
-    public void renewSyncState(String id) {
-        mapper.renewSyncState(id);
+    @Transactional(rollbackFor = Exception.class)
+    public void renewSyncState(String id, Integer version) {
+        if (mapper.renewSyncState(id, version) == 0) {
+            throw new GeneratorException(50103, "表配置已更新，请重新预览并核对同步状态");
+        }
     }
 
 

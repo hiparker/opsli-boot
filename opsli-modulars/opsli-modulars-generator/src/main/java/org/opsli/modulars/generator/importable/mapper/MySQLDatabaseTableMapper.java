@@ -45,4 +45,7 @@ public interface MySQLDatabaseTableMapper {
      */
     List<DatabaseColumn> findColumns(DatabaseColumn column);
 
+    /** 由数据库在新增和修改时自动维护的时间戳。 */
+    List<String> findManagedTimestamps(String tableName);
+
 }

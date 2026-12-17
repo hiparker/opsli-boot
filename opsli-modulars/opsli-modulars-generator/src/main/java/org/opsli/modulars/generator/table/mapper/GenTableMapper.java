@@ -17,6 +17,7 @@ package org.opsli.modulars.generator.table.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
 import org.opsli.modulars.generator.table.entity.GenTable;
 
 import java.util.List;
@@ -36,7 +37,7 @@ public interface GenTableMapper extends BaseMapper<GenTable> {
      * 更新同步状态 为 已同步
      * @param id ID
      */
-    void renewSyncState(String id);
+    int renewSyncState(@Param("id") String id, @Param("version") Integer version);
 
     /**
      * 获得当前 生成器中所有表名

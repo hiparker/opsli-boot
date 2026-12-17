@@ -101,11 +101,15 @@ public interface TableApi {
 
     /**
      * 同步到数据库
+     * @param fingerprint 预览校验值
      * @param id ID
      * @return ResultWrapper
      */
     @PostMapping("/sync")
-    ResultWrapper<?> sync(String id);
+    ResultWrapper<?> sync(String id, @RequestParam("fingerprint") String fingerprint);
+
+    @PostMapping("/syncPreview")
+    ResultWrapper<?> syncPreview(String id);
 
     /**
      * 获得当前数据库

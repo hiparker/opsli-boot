@@ -15,179 +15,199 @@
  */
 package org.opsli.plugins.generator.database.mysql;
 
-import org.apache.commons.lang3.StringUtils;
-import org.opsli.common.enums.DictType;
+import cn.hutool.crypto.digest.DigestUtil;
 import org.opsli.common.utils.Props;
+import org.opsli.modulars.generator.column.wrapper.GenTableColumnModel;
+import org.opsli.modulars.generator.table.service.IGenTableService;
+import org.opsli.modulars.generator.table.wrapper.GenTableAndColumnModel;
+import org.opsli.plugins.generator.SyncPreview;
+import org.opsli.plugins.generator.SyncStrategy;
 import org.opsli.plugins.generator.enums.DataBaseType;
 import org.opsli.plugins.generator.exception.GeneratorException;
 import org.opsli.plugins.generator.msg.GeneratorMsg;
-import org.opsli.plugins.generator.SyncStrategy;
-import org.opsli.plugins.generator.FieldTypeAttribute;
-import org.opsli.modulars.generator.column.wrapper.GenTableColumnModel;
-import org.opsli.modulars.generator.general.actuator.SQLActuator;
-import org.opsli.modulars.generator.table.service.IGenTableService;
-import org.opsli.modulars.generator.table.wrapper.GenTableAndColumnModel;
-import org.opsli.modulars.generator.table.wrapper.GenTableModel;
-import org.opsli.plugins.waf.util.SQLFilterKit;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.regex.Pattern;
 
-/**
- * MySQL 同步构建器
- *
- * @author Pace
- * @date 2020-09-13 19:36
- */
+/** 仅新建表或追加可空列。MySQL DDL 会隐式提交，所有检查须在唯一一条 DDL 前完成。 */
 @Service
-@Transactional(readOnly = true)
 public class MySqlSyncBuilder implements SyncStrategy {
+    private static final Pattern NAME = Pattern.compile("[a-zA-Z0-9_]{1,64}");
+    private static final List<String> EXCLUDED = new Props("generator.yaml").getList("opsli.exclude-tables");
+    private final JdbcTemplate jdbc;
+    private final IGenTableService tables;
 
-    /** 数据库引擎 */
-    private static final String ENGINE = "InnoDB";
-    /** 字符格式 */
-    private static final String CHARSET = "utf8mb4";
-    /** 默认排序规则 */
-    private static final String COLLATE = "utf8mb4_general_ci";
-    /** 排除表 */
-    private static final List<String> EXCLUDE_TABLES;
-
-    static {
-        Props props = new Props("generator.yaml");
-        EXCLUDE_TABLES = props.getList("opsli.exclude-tables");
+    public MySqlSyncBuilder(JdbcTemplate jdbc, IGenTableService tables) {
+        this.jdbc = jdbc;
+        this.tables = tables;
     }
-
-    @Autowired(required = false)
-    private SQLActuator sqlActuator;
-
-    @Autowired
-    private IGenTableService iGenTableService;
 
     @Override
     public DataBaseType getType() {
         return DataBaseType.MYSQL;
     }
 
-    /**
-     * 新建表
-     * @param model
-     */
     @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void execute(GenTableAndColumnModel model) {
-        if(model == null){
-            return;
-        }
+    public SyncPreview preview(GenTableAndColumnModel model) {
+        return plan(model).preview();
+    }
 
-        GenTableModel currTable = iGenTableService.get(model.getId());
-        if(currTable == null){
-            // 同步表失败，暂无该表
-            throw new GeneratorException(GeneratorMsg.EXCEPTION_SYNC_NULL);
+    @Override
+    public void execute(GenTableAndColumnModel model, String fingerprint) {
+        Plan plan = plan(model);
+        if (!plan.preview().fingerprint().equals(fingerprint)) {
+            throw new GeneratorException(50103, "表结构或配置已变化，请重新预览后再同步");
         }
+        if (!plan.sql().isEmpty()) {
+            jdbc.execute(plan.sql());
+        }
+        if (!plan.sql().isEmpty() || !"1".equals(model.getIzSync())) {
+            tables.renewSyncState(model.getId(), model.getVersion());
+        }
+    }
 
-        // 排查该表 是否是 在排除外的表， 如果是则不允许同步
-        if(EXCLUDE_TABLES.contains(currTable.getOldTableName()) || EXCLUDE_TABLES.contains(currTable.getTableName())){
-            // 同步表失败 系统核心关键表不允许同步
+    record Column(String name, String type, Long length, Integer precision, Integer scale,
+                  boolean primary, boolean required) {}
+    record Plan(SyncPreview preview, String sql) {}
+
+    private Plan plan(GenTableAndColumnModel model) {
+        checkTable(model);
+        List<Column> columns = jdbc.query("""
+                SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH,
+                       NUMERIC_PRECISION, NUMERIC_SCALE, COLUMN_KEY, IS_NULLABLE
+                FROM INFORMATION_SCHEMA.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?
+                ORDER BY ORDINAL_POSITION
+                """, (rs, n) -> new Column(rs.getString(1), rs.getString(2),
+                rs.getObject(3, Long.class), rs.getObject(4, Integer.class),
+                rs.getObject(5, Integer.class), "PRI".equals(rs.getString(6)),
+                "NO".equals(rs.getString(7))), model.getTableName());
+        return build(model, columns);
+    }
+
+    static void checkTable(GenTableAndColumnModel model) {
+        String name = model.getTableName();
+        identifier(name);
+        String old = model.getOldTableName();
+        if (EXCLUDED.stream().anyMatch(t -> t.equalsIgnoreCase(name) || t.equalsIgnoreCase(old))) {
             throw new GeneratorException(GeneratorMsg.EXCEPTION_SYNC_CORE);
         }
-
-        // 删除表
-        sqlActuator.execute(this.genDropTableSql(model.getOldTableName()));
-        sqlActuator.execute(this.genDropTableSql(model.getTableName()));
-
-        // 新建表
-        sqlActuator.execute(this.genCreateTableSql(model));
-
-        // 更新同步状态
-        iGenTableService.renewSyncState(model.getId());
+        if (old != null && !old.isBlank() && !old.equals(name)) {
+            throw blocked("不支持自动重命名表，请核对原表 " + old);
+        }
     }
 
-    /**
-     * 生成删除表SQL
-     * @param tableName 表名
-     * @return sql
-     */
-    private String genDropTableSql(String tableName) {
-        return "DROP TABLE IF EXISTS " + SQLFilterKit.replaceSQL(tableName) + ";";
-    }
-
-    /**
-     * 生成创建表SQL
-     * @param model 模型
-     * @return sql
-     */
-    private String genCreateTableSql(GenTableAndColumnModel model){
-        // 表名
-        String tableName = model.getTableName();
-        // 表字段
-        List<GenTableColumnModel> columnList = model.getColumnList();
-
-        StringBuilder str = new StringBuilder();
-        str.append("CREATE TABLE `").append(SQLFilterKit.replaceSQL(tableName))
-                .append("`").append(" (");
-
-        for (int i = 0; i < columnList.size(); i++) {
-            GenTableColumnModel tmp = columnList.get(i);
-
-            // 字段名
-            str.append("`").append(
-                    SQLFilterKit.replaceSQL(tmp.getFieldName())
-            ).append("`");
-
-            // 字段类型
-            String fieldType = SQLFilterKit.replaceSQL(tmp.getFieldType());
-            FieldTypeAttribute fieldAttr = MySqlSyncColumnType.INSTANCE.getAttr(fieldType);
-            str.append(" ").append(fieldType);
-            if(fieldAttr != null){
-                // 字段有长度
-                if(fieldAttr.isIzLength()){
-                    Integer len = tmp.getFieldLength();
-                    str.append("(");
-                    // 字段有精度
-                    if(fieldAttr.isIzPrecision()){
-                        str.append( len + tmp.getFieldPrecision() ).append(",").append(tmp.getFieldPrecision());
-                    } else {
-                        str.append(len);
-                    }
-                    str.append(")");
+    static Plan build(GenTableAndColumnModel model, List<Column> columns) {
+        if (model.getColumnList() == null || model.getColumnList().isEmpty()) {
+            throw new GeneratorException(GeneratorMsg.EXCEPTION_CREATE_FIELD_NULL);
+        }
+        boolean create = columns.isEmpty();
+        var remaining = new LinkedHashMap<String, Column>();
+        for (Column column : columns) {
+            remaining.put(column.name(), column);
+        }
+        if (create && model.getColumnList().stream().filter(c -> "1".equals(c.getIzPk())).count() > 1) {
+            throw blocked("新建表只支持单字段主键");
+        }
+        var names = new HashSet<String>();
+        var definitions = new ArrayList<String>();
+        for (var field : model.getColumnList()) {
+            String name = field.getFieldName();
+            String quotedName = identifier(name);
+            if (!names.add(name.toLowerCase(Locale.ROOT))) {
+                throw new GeneratorException(GeneratorMsg.EXCEPTION_TABLE_COLUMN_FIELD_NAME_REPEAT);
+            }
+            Column current = remaining.remove(name);
+            String type = type(field);
+            boolean primary = "1".equals(field.getIzPk());
+            boolean required = primary || "1".equals(field.getIzNotNull());
+            if (current != null) {
+                if (!matches(current, field, type) || primary != current.primary() || required != current.required()) {
+                    throw blocked("字段 " + name + " 的类型、长度、主键或非空约束有变化");
                 }
+                continue;
             }
-
-            // 判断是否为主键
-            if(DictType.NO_YES_YES.getValue().equals(tmp.getIzPk())){
-                str.append(" ").append("PRIMARY KEY");
-            }else{
-                // 判断是否非空
-                if(DictType.NO_YES_YES.getValue().equals(tmp.getIzNotNull())){
-                    str.append(" ").append("NOT NULL");
-                }
+            if (!create && required) {
+                throw blocked("已有表不能自动新增主键或非空字段 " + name);
             }
-
-            // 字段描述
-            if(StringUtils.isNotEmpty(tmp.getFieldComments())){
-                str.append(" ").append("COMMENT '")
-                      .append(
-                              SQLFilterKit.replaceSQL(tmp.getFieldComments())
-                      )
-                      .append("'");
-            }
-
-            if(i != columnList.size()-1){
-                str.append(",");
-            }
+            definitions.add(quotedName + " " + type + (primary ? " PRIMARY KEY" : required ? " NOT NULL" : " NULL")
+                    + " COMMENT " + comment(field.getFieldComments()));
+        }
+        if (!remaining.isEmpty()) {
+            throw blocked("检测到删除或重命名字段 " + String.join("、", remaining.keySet()));
         }
 
-        str.append(" )");
-        str.append(" ENGINE=").append(ENGINE);
-        str.append(" DEFAULT");
-        str.append(" CHARSET=").append(CHARSET);
-        str.append(" COLLATE=").append(COLLATE);
-        str.append(" COMMENT='").append(SQLFilterKit.replaceSQL(model.getComments()))
-                .append("'");
-        str.append(";");
+        String table = identifier(model.getTableName());
+        String operation = create ? "create" : definitions.isEmpty() ? "unchanged" : "add";
+        String sql = switch (operation) {
+            case "create" -> "CREATE TABLE " + table + " (" + String.join(", ", definitions)
+                    + ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT="
+                    + comment(model.getComments());
+            case "add" -> "ALTER TABLE " + table + " ADD COLUMN " + String.join(", ADD COLUMN ", definitions);
+            default -> "";
+        };
+        String hash = DigestUtil.sha256Hex(model.getId() + ":" + model.getVersion() + ":" + columns + ":" + sql);
+        return new Plan(new SyncPreview(model.getTableName(), operation, List.copyOf(definitions), hash), sql);
+    }
 
-        return str.toString();
+    private static boolean matches(Column column, GenTableColumnModel field, String type) {
+        int args = type.indexOf('(');
+        String base = args < 0 ? type : type.substring(0, args);
+        if (!base.equalsIgnoreCase(column.type())) return false;
+        return switch (base) {
+            case "varchar", "char" -> column.length() != null && column.length().longValue() == field.getFieldLength();
+            case "decimal", "float", "double" -> args < 0
+                    ? column.scale() == null
+                    : type.equals(base + "(" + column.precision() + "," + column.scale() + ")");
+            case "bit" -> Objects.equals(column.precision(), Objects.requireNonNullElse(field.getFieldLength(), 1));
+            default -> true; // 整数显示宽度不影响存储范围
+        };
+    }
+
+    private static String type(GenTableColumnModel field) {
+        String type = Objects.toString(field.getFieldType(), "").toLowerCase(Locale.ROOT);
+        if (MySqlSyncColumnType.INSTANCE.getAttr(type) == null) {
+            throw blocked("不支持的字段类型 " + field.getFieldName());
+        }
+        Integer length = field.getFieldLength();
+        int scale = Objects.requireNonNullElse(field.getFieldPrecision(), 0);
+        return switch (type) {
+            case "integer" -> "int";
+            case "char", "varchar", "bit" -> {
+                if (length == null && type.equals("bit")) yield type;
+                if (length == null || length <= 0) throw blocked("请检查字段长度 " + field.getFieldName());
+                yield type + "(" + length + ")";
+            }
+            case "decimal", "float", "double" -> {
+                if (!type.equals("decimal") && field.getFieldPrecision() == null) yield type;
+                if (length == null || length < 0 || scale < 0 || (long) length + scale > 65 || length + scale == 0) {
+                    throw blocked("请检查字段精度 " + field.getFieldName());
+                }
+                yield type + "(" + (length + scale) + "," + scale + ")";
+            }
+            default -> type;
+        };
+    }
+
+    private static String identifier(String name) {
+        if (name == null || !NAME.matcher(name).matches()) {
+            throw blocked("表名和字段名只能包含 1 至 64 个字母、数字或下划线");
+        }
+        return "`" + name + "`";
+    }
+
+    private static String comment(String value) {
+        return "'" + Objects.toString(value, "").replace("\\", "\\\\").replace("'", "''") + "'";
+    }
+
+    private static GeneratorException blocked(String reason) {
+        return new GeneratorException(50104, reason + "，未执行同步，请核对配置或手工迁移");
     }
 }

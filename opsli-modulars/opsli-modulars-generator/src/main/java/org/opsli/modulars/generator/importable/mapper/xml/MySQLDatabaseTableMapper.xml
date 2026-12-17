@@ -37,4 +37,12 @@
         ORDER BY ORDINAL_POSITION
     </select>
 
+    <select id="findManagedTimestamps" resultType="string">
+        SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = #{tableName}
+          AND DATA_TYPE IN ('timestamp', 'datetime')
+          AND UPPER(COLUMN_DEFAULT) LIKE 'CURRENT_TIMESTAMP%'
+          AND UPPER(EXTRA) LIKE '%ON UPDATE CURRENT_TIMESTAMP%'
+    </select>
+
 </mapper>

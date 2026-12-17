@@ -32,11 +32,7 @@ public interface SyncStrategy {
      */
     DataBaseType getType();
 
-    /**
-     * 执行 同步操作
-     *
-     * @param model 模型
-     */
-    void execute(GenTableAndColumnModel model);
+    SyncPreview preview(GenTableAndColumnModel model);
 
+    void execute(GenTableAndColumnModel model, String fingerprint);
 }

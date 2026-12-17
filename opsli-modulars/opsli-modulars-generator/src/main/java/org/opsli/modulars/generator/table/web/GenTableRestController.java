@@ -234,30 +234,29 @@ public class GenTableRestController extends BaseRestController<GenTable, GenTabl
     @OperateLogger(description = "同步数据库表",
             module = ModuleEnum.MODULE_GENERATOR, operationType = OperationTypeEnum.UPDATE, db = true)
     @Override
-    public ResultWrapper<?> sync(String id){
-        // 判断代码生成器 是否启用
-        GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
-
-        // 演示模式 不允许操作
-        super.demoError();
-
-        GenTableAndColumnModel currModel = WrapperUtil.transformInstance(
-                IService.get(id), GenTableAndColumnModel.class
-        );
-
-        if(currModel == null){
-            return ResultWrapper.getErrorResultWrapper().setMsg("同步失败");
-        }
-
-        List<GenTableColumnModel> columnModelList = iGenTableColumnService.
-                getByTableId(currModel.getId());
-
-        currModel.setColumnList(columnModelList);
-
-        // 执行同步操作
-        SqlSyncUtil.execute(currModel);
-
+    public ResultWrapper<?> sync(String id, String fingerprint) {
+        GenTableAndColumnModel model = syncModel(id);
+        SqlSyncUtil.strategy(model).execute(model, fingerprint);
         return ResultWrapper.getSuccessResultWrapperByMsg("同步成功");
+    }
+
+    @Operation(summary = "预览数据库表增量同步")
+    @PreAuthorize("hasAuthority('dev_generator_sync')")
+    @Override
+    public ResultWrapper<?> syncPreview(String id) {
+        GenTableAndColumnModel model = syncModel(id);
+        return ResultWrapper.getSuccessResultWrapper(SqlSyncUtil.strategy(model).preview(model));
+    }
+
+    private GenTableAndColumnModel syncModel(String id) {
+        GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
+        super.demoError();
+        GenTableAndColumnModel model = WrapperUtil.transformInstance(IService.get(id), GenTableAndColumnModel.class);
+        if (model == null) {
+            throw new GeneratorException(GeneratorMsg.EXCEPTION_SYNC_NULL);
+        }
+        model.setColumnList(iGenTableColumnService.getByTableId(id));
+        return model;
     }
 
     @Operation(summary = "获得当前数据库表")

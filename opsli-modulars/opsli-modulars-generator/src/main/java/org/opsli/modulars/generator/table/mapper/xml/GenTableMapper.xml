@@ -12,9 +12,9 @@
 
     <update id="renewSyncState">
         update gen_table
-        set iz_sync = '1'
+        set iz_sync = '1', version = version + 1
         where
-        id = #{id}
+        id = #{id} AND version = #{version}
     </update>
 
 </mapper>
