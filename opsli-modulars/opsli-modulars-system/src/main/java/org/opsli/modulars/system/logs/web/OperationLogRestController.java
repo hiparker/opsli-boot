@@ -15,6 +15,7 @@
  */
 package org.opsli.modulars.system.logs.web;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -35,6 +36,7 @@ import org.opsli.modulars.system.logs.entity.OperationLog;
 import org.opsli.modulars.system.logs.service.IOperationLogService;
 import org.springframework.security.access.prepost.PreAuthorize;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -49,6 +51,22 @@ import java.util.Optional;
 public class OperationLogRestController extends BaseRestController<OperationLog, OperationLogModel, IOperationLogService>
     implements OperationLogRestApi {
 
+
+    @Operation(summary = "工作台最近五条操作摘要")
+    @PreAuthorize("hasAuthority('system_op_logs_select')")
+    @Override
+    public ResultWrapper<List<Activity>> recent() {
+        QueryWrapper<OperationLog> query = new QueryWrapper<OperationLog>()
+                .select("id", "description", "operation_type", "username", "real_name", "create_time")
+                .orderByDesc("create_time", "id");
+        // 通过公共查询链应用当前租户及数据权限，不接受客户端指定范围或排序
+        var rows = IService.findPageNotCount(new Page<>(1, 5, query)).getList();
+        return ResultWrapper.getSuccessResultWrapper(rows.stream()
+                .map(row -> new Activity(row.getId(), row.getDescription(), row.getOperationType(),
+                        row.getRealName() == null || row.getRealName().isBlank()
+                                ? row.getUsername() : row.getRealName(), row.getCreateTime()))
+                .toList());
+    }
 
     /**
     * 行为日志 查一条

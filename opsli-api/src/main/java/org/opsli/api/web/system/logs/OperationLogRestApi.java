@@ -15,6 +15,9 @@
  */
 package org.opsli.api.web.system.logs;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
+import java.util.Date;
+import java.util.List;
 import org.opsli.api.base.result.ResultWrapper;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartHttpServletRequest;
@@ -36,6 +39,13 @@ import org.opsli.api.wrapper.system.logs.OperationLogModel;
  * @date 2022-07-26 19:21:57
  */
 public interface OperationLogRestApi {
+
+    /** 工作台仅展示操作摘要，不包含请求参数、返回值和内部方法名 */
+    record Activity(String id, String description, String operationType, String operator,
+                    @JsonFormat(timezone = "GMT+8", pattern = "yyyy-MM-dd HH:mm:ss") Date createTime) {}
+
+    @GetMapping("/recent")
+    ResultWrapper<List<Activity>> recent();
 
     /** 标题 */
     String TITLE = "行为日志";
