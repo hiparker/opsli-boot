@@ -1,6 +1,6 @@
 # 暂时只支持 mysql
 opsli:
-  # 排除表 防止代码生成器直接 非法删除关键表
+  # 系统表不允许通过生成器同步
   exclude-tables:
     - gen_table
     - gen_table_column
@@ -10,6 +10,7 @@ opsli:
     - sys_dict
     - sys_dict_detail
     - sys_logs
+    - sys_login_logs
     - sys_menu
     - sys_role
     - sys_role_menu_ref

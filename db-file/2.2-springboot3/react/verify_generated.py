@@ -1,0 +1,99 @@
+"""用已构建的 OPSLI JAR 独立编译可信的 gentest/carinfo 示例包，可输出隔离联调用的 JAR。"""
+
+import argparse
+import io
+from pathlib import Path
+import subprocess
+import tempfile
+from zipfile import ZipFile
+
+SAMPLE = "/gentest/carinfo/"
+EXPECTED = {
+    "TestCar.java", "TestCarMapper.java", "TestCarMapper.xml", "TestCarModel.java",
+    "TestCarRestApi.java", "TestCarRestController.java", "ITestCarService.java",
+    "TestCarServiceImpl.java",
+}
+
+
+def prepare_libs(boot, lib):
+    replacements = {}
+    for name in boot.namelist():
+        if not name.startswith("BOOT-INF/lib/") or not name.endswith(".jar"):
+            continue
+        dest = lib / Path(name).name
+        if not dest.name.startswith(("opsli-api-", "opsli-modulars-test-")):
+            dest.write_bytes(boot.read(name))
+            continue
+        # 编译前剔除旧样例，缺文件或包路径错误不能从原 JAR 中补齐
+        with ZipFile(io.BytesIO(boot.read(name))) as original, ZipFile(dest, "w") as clean:
+            for entry in original.infolist():
+                if SAMPLE not in entry.filename:
+                    clean.writestr(entry, original.read(entry))
+        replacements[name] = dest
+    if len(replacements) != 2 or not list(lib.glob("java-sdk-*.jar")):
+        raise ValueError("请提供包含 API、测试模块和又拍云 SDK 的 OPSLI 启动 JAR")
+    return replacements
+
+
+def compile_sample(archive, root, lib):
+    classes = root / "classes"
+    sources = root / "src"
+    classes.mkdir(parents=True)
+    sources.mkdir()
+    with ZipFile(archive) as download:
+        entries = [n for n in download.namelist() if n.endswith((".java", ".xml"))]
+        if len(entries) != len(EXPECTED) or {Path(n).name for n in entries} != EXPECTED:
+            raise ValueError(f"{archive} 后端文件与汽车样例不符")
+        for entry in entries:
+            if SAMPLE not in entry or ".." in Path(entry).parts:
+                raise ValueError(f"非预期的样例路径 {entry}")
+            if entry.endswith(".xml"):
+                target = classes / "org/opsli/modulars/gentest/carinfo/mapper/xml/TestCarMapper.xml"
+                target.parent.mkdir(parents=True)
+            else:
+                target = sources / Path(entry).name
+            target.write_bytes(download.read(entry))
+    subprocess.run([
+        "javac", "--release", "25", "-encoding", "UTF-8", "-parameters", "-proc:full",
+        "-processorpath", str(next(lib.glob("lombok-*.jar"))), "-classpath", str(lib / "*"),
+        "-d", str(classes), *map(str, sources.glob("*.java")),
+    ], check=True)
+    print(f"{archive} 编译通过")
+    return classes
+
+
+def write_fixture(boot, replacements, classes, output):
+    for path in replacements.values():
+        with ZipFile(path, "a") as module:
+            for file in classes.rglob("*"):
+                if not file.is_file():
+                    continue
+                name = file.relative_to(classes).as_posix()
+                if SAMPLE not in name:
+                    raise ValueError(f"非预期的编译路径 {name}")
+                if name.startswith("org/opsli/api/") == path.name.startswith("opsli-api-"):
+                    module.write(file, name)
+    with ZipFile(output, "x") as result:
+        for entry in boot.infolist():
+            replacement = replacements.get(entry.filename)
+            result.writestr(entry, replacement.read_bytes() if replacement else boot.read(entry))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("starter", type=Path)
+    parser.add_argument("archives", nargs="+", type=Path)
+    parser.add_argument("--output", type=Path, help="用最后一个 ZIP 替换内置汽车样例，仅用于隔离联调，文件须不存在")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp, ZipFile(args.starter) as boot:
+        lib = Path(tmp) / "lib"
+        lib.mkdir()
+        replacements = prepare_libs(boot, lib)
+        for i, archive in enumerate(args.archives):
+            classes = compile_sample(archive, Path(tmp) / str(i), lib)
+        if args.output:
+            write_fixture(boot, replacements, classes, args.output)
+
+
+if __name__ == "__main__":
+    main()

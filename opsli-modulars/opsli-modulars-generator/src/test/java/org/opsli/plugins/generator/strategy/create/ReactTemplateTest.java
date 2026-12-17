@@ -45,6 +45,8 @@ class ReactTemplateTest {
         data.setSubModuleName("car");
         ReactTemplate.bind(kv, data);
         var json = JSONUtil.parseObj(kv.getStr("reactResource"));
+        assertEquals(List.of("title", "path", "permission", "excel", "fields", "columns"),
+                List.copyOf(json.keySet()));
         assertEquals("fleet_car", json.getStr("permission"));
         var field = json.getJSONArray("fields").getJSONObject(0);
         assertTrue(field.getBool("readonly"));

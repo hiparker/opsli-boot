@@ -64,9 +64,14 @@ final class ReactTemplate {
             fields.add(field);
         }
         kv.set("reactModel", model.append("}\n").toString());
-        kv.set("reactResource", JSONUtil.toJsonStr(Map.of(
-                "title", Objects.toString(data.getCodeTitle(), module),
-                "path", path, "permission", path.replace('/', '_'),
-                "excel", true, "fields", fields, "columns", columns)));
+        // Map.of 的迭代顺序在不同 JVM 之间可能变化，保持生成文件的属性顺序稳定。
+        Map<String, Object> resource = new LinkedHashMap<>();
+        resource.put("title", Objects.toString(data.getCodeTitle(), module));
+        resource.put("path", path);
+        resource.put("permission", path.replace('/', '_'));
+        resource.put("excel", true);
+        resource.put("fields", fields);
+        resource.put("columns", columns);
+        kv.set("reactResource", JSONUtil.toJsonStr(resource));
     }
 }

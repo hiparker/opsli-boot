@@ -1,12 +1,16 @@
 package org.opsli.modulars.generator.logs.service.impl;
 
 import org.junit.jupiter.api.Test;
+import org.opsli.modulars.generator.column.wrapper.GenTableColumnModel;
+
 import org.opsli.common.exception.ServiceException;
 import org.opsli.core.msg.CoreMsg;
 import org.opsli.modulars.generator.logs.wrapper.GenLogsModel;
 import org.opsli.plugins.generator.exception.GeneratorException;
 import org.opsli.plugins.generator.msg.GeneratorMsg;
 import org.springframework.mock.web.MockHttpServletResponse;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -29,6 +33,21 @@ class GenLogsServiceImplTest {
     }
 
     private final RecordingService service = new RecordingService();
+
+    @Test
+    void skipsOnlyHiddenDatabaseMaintainedTimestamps() {
+        var field = new GenTableColumnModel();
+        field.setFieldName("ts");
+        field.setFieldType("timestamp");
+        field.setIzNotNull("1");
+        assertThat(GenLogsServiceImpl.managedTimestamp(field, List.of())).isFalse();
+        assertThat(GenLogsServiceImpl.managedTimestamp(field, List.of("ts"))).isTrue();
+        field.setIzShowForm("1");
+        assertThat(GenLogsServiceImpl.managedTimestamp(field, List.of("ts"))).isFalse();
+        field.setIzShowForm("0");
+        field.setValidateType("IS_NOT_NULL");
+        assertThat(GenLogsServiceImpl.managedTimestamp(field, List.of("ts"))).isFalse();
+    }
     private final MockHttpServletResponse response = new MockHttpServletResponse();
 
     @Test

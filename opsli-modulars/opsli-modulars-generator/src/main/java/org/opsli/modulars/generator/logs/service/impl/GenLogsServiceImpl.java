@@ -31,6 +31,7 @@ import org.opsli.core.persistence.querybuilder.GenQueryBuilder;
 import org.opsli.core.persistence.querybuilder.QueryBuilder;
 import org.opsli.modulars.generator.column.service.IGenTableColumnService;
 import org.opsli.modulars.generator.column.wrapper.GenTableColumnModel;
+import org.opsli.modulars.generator.importable.mapper.MySQLDatabaseTableMapper;
 import org.opsli.modulars.generator.logs.entity.GenLogs;
 import org.opsli.modulars.generator.logs.mapper.GenLogsMapper;
 import org.opsli.modulars.generator.logs.service.IGenLogsService;
@@ -67,6 +68,8 @@ public class GenLogsServiceImpl extends CrudServiceImpl<GenLogsMapper, GenLogs, 
     private IGenTableColumnService iGenTableColumnService;
     @Autowired
     private MenuApi menuApi;
+    @Autowired
+    private MySQLDatabaseTableMapper databaseMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -146,6 +149,11 @@ public class GenLogsServiceImpl extends CrudServiceImpl<GenLogsMapper, GenLogs, 
             }
 
 
+            // 仅排除隐藏且由数据库维护的时间戳，避免生成客户端无法填写的必填字段。
+            if ("mysql".equalsIgnoreCase(currTableModel.getJdbcType())) {
+                var timestamps = databaseMapper.findManagedTimestamps(currTableModel.getTableName());
+                columnModelList.removeIf(field -> managedTimestamp(field, timestamps));
+            }
             // 赋值表字段
             currTableModel.setColumnList(columnModelList);
 
@@ -159,6 +167,13 @@ public class GenLogsServiceImpl extends CrudServiceImpl<GenLogsMapper, GenLogs, 
             CodeBuilder.INSTANCE.build(builderModel, response);
 
         }
+    }
+
+    static boolean managedTimestamp(GenTableColumnModel field, List<String> names) {
+        return ("timestamp".equalsIgnoreCase(field.getFieldType()) || "datetime".equalsIgnoreCase(field.getFieldType()))
+                && names.contains(field.getFieldName()) && !"1".equals(field.getIzShowForm())
+                && !"1".equals(field.getIzShowList()) && !"1".equals(field.getIzPk())
+                && StringUtils.isBlank(field.getValidateType()) && StringUtils.isBlank(field.getQueryType());
     }
 
     @Override

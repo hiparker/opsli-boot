@@ -33,3 +33,19 @@ mysql --default-character-set=utf8mb4 -u USER -p DATABASE < rollback.sql
 ```
 
 回退仅处理保留 ID、名称、标记、版本、时间和明细范围全部匹配且没有被生成日志引用的模板。已修改、已引用或明细不完整的记录会保留，需人工核对。脚本只识别应用记录的版本及更新时间，直接手改 SQL 且不更新版本和时间的内容无法据此识别。执行前请检查明细和备份。回退不会删除已生成的代码或菜单。生成器有 Redis 模板缓存，运行中切换脚本后应按部署环境的缓存管理流程刷新对应模板，避免清空共享 Redis
+
+## 验证生成的汽车模块
+
+在一次性 MySQL 和 Redis 环境完成模板安装，按前端 `docs/modern.md` 配置 `test_car` 并下载两份 `gentest/carinfo` 样例。只使用本地可信的启动 JAR 和生成包。以下命令在后端仓库根目录执行，需要 Python 3 和 JDK 25
+
+```sh
+./mvnw -pl opsli-starter -am package
+python3 db-file/2.2-springboot3/react/verify_generated.py \
+  opsli-starter/target/opsli-starter-1.6.2.jar \
+  "$OPSLI_GENERATED_OUTPUT/arco.zip" "$OPSLI_GENERATED_OUTPUT/antd.zip" \
+  --output "$OPSLI_GENERATED_OUTPUT/car-test.jar"
+```
+
+脚本移除临时类路径中的内置汽车类及 Mapper XML，检查每个 ZIP 的 8 个后端文件，分别编译 7 个 Java 源文件。省略 `--output` 时只检查编译。指定输出时，用最后一个 ZIP 的编译结果和 XML 生成仅供隔离联调的 JAR，不覆盖原文件
+
+使用与测试服务相同的隔离配置启动 `car-test.jar`，将两个 ZIP 的页面分别放入对应 React 应用，在前端仓库使用已授权的租户测试账号运行 `pnpm exec playwright test -g '生成的汽车页面'`。验证日期、增删改查和 Excel 导出后移除临时页面、JAR 和一次性服务
