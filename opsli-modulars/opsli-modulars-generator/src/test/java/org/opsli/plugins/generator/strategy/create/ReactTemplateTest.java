@@ -51,6 +51,8 @@ class ReactTemplateTest {
         var field = json.getJSONArray("fields").getJSONObject(0);
         assertTrue(field.getBool("readonly"));
         assertEquals("car", field.getStr("dict"));
+        assertTrue(field.getBool("autoRadio"));
+        assertEquals("select", field.getStr("kind"));
         assertEquals("EQ", field.getStr("filter"));
     }
 

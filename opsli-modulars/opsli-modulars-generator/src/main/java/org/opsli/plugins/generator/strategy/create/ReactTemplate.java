@@ -64,6 +64,7 @@ final class ReactTemplate {
                 case "1" -> "textarea";
                 case "2" -> {
                     field.put("dict", col.getDictTypeCode());
+                    field.put("autoRadio", true);
                     yield "select";
                 }
                 case "3" -> "datetime";
@@ -72,6 +73,8 @@ final class ReactTemplate {
                         validators.contains("MOBILE") ? "mobile" : ts.equals("number") ? "number" : "text";
             };
             field.put("kind", kind);
+            if (validators.contains("IS_MONEY")) field.put("rule", "money");
+            else if (validators.contains("IS_INTEGER")) field.put("rule", "integer");
             if (!detail && visible && col.getQueryType() != null && !col.getQueryType().isBlank()) {
                 field.put("filter", col.getQueryType());
             }
