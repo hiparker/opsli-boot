@@ -44,6 +44,17 @@ public class TableDesignController extends BaseRestController<GenTable, GenTable
         return ResultWrapper.getSuccessResultWrapper(designer.generate(text, mode, (Integer) request.get("version")));
     }
 
+    @PostMapping("/revise")
+    public ResultWrapper<?> revise(@RequestBody Map<String, Object> request) {
+        GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
+        if (request.size() != 4 || !(request.get("instruction") instanceof String instruction)
+                || !(request.get("mode") instanceof String mode) || !(request.get("version") instanceof Integer version)
+                || !(request.get("draft") instanceof Map<?, ?> draft))
+            throw new ServiceException(50181, "请提供当前草稿、修改要求和模型配置版本");
+        super.demoError();
+        return ResultWrapper.getSuccessResultWrapper(designer.revise(instruction, mode, version, draft));
+    }
+
     @PostMapping("/validate")
     public ResultWrapper<?> validateDraft(@RequestBody Map<String, Object> request) {
         GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);

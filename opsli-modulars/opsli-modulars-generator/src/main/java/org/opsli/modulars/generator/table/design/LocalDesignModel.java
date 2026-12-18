@@ -30,9 +30,9 @@ public class LocalDesignModel {
             下面的示例只用于说明返回格式，不要套用示例的业务或字段。
             格式示例 {"tableName":"biz_customer","comments":"客户管理","fields":[{"name":"customer_name","label":"客户名称","type":"varchar","required":true,"query":true,"inList":true,"inForm":true,"dictionary":""}]}。
             表名以 biz_ 开头。名称和字典编号使用小写英文蛇形命名，描述用简短中文。字段 1 至 30 个，不含主键、权限、租户、审计、版本和删除标识。
-            每个属性必填。type 仅 varchar/text/int/decimal/date/datetime。required 要求 inForm，query 要求 inList。
-            dictionary 仅 varchar 枚举字段可建议字典编号，否则为空字符串。不要附加其他属性。
-            """;
+            示例中的属性必填。type 仅 varchar/text/int/decimal/date/datetime。required 要求 inForm，query 要求 inList。
+            dictionary 仅 varchar 枚举字段可建议字典编号，否则为空字符串。除可选的 options 外不要附加其他属性。
+            """ + DraftRevision.OPTIONS;
     private final URI endpoint;
     private final String defaultModel;
     private final List<String> models;
@@ -102,10 +102,24 @@ public class LocalDesignModel {
     }
 
     Reply request(URI target, String secret, String model, int timeout, String description) {
+        return request(target, secret, model, timeout, description, null);
+    }
+
+    Reply revise(URI target, String secret, String model, int timeout, String instruction, TableDraft base) {
+        if (target == null && (!configured() || !models.contains(model))) throw invalid("本机模型未配置或已移除");
+        // 选项仅供本地核对，禁止把租户字典明细或此前的选项发给模型。
+        JsonNode schema = JSON.valueToTree(base);
+        for (JsonNode field : schema.path("fields"))
+            ((tools.jackson.databind.node.ObjectNode) field).remove("options");
+        String content = JSON.writeValueAsString(Map.of("draft", schema, "instruction", instruction));
+        return request(target == null ? endpoint : target, target == null ? apiKey : secret, model, timeout, content, base);
+    }
+
+    private Reply request(URI target, String secret, String model, int timeout, String description, TableDraft base) {
         try (var client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY)
                 .connectTimeout(Duration.ofSeconds(3)).build()) {
             var payload = Map.of("model", model, "stream", false, "messages", List.of(
-                    Map.of("role", "system", "content", GUIDE), Map.of("role", "user", "content", description)));
+                    Map.of("role", "system", "content", base == null ? GUIDE : DraftRevision.GUIDE), Map.of("role", "user", "content", description)));
             var request = HttpRequest.newBuilder(target).timeout(Duration.ofSeconds(timeout))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(payload)));
@@ -122,7 +136,8 @@ public class LocalDesignModel {
             var content = body.at("/choices/0/message/content");
             if (content.isString()) {
                 try {
-                    return new Reply(Outcome.SUCCESS, usage, parse(JSON.readTree(content.asString())));
+                    var result = JSON.readTree(content.asString());
+                    return new Reply(Outcome.SUCCESS, usage, base == null ? parse(result) : DraftRevision.apply(base, result));
                 } catch (tools.jackson.core.JacksonException | org.opsli.common.exception.ServiceException ignored) {
                     // 拒绝非法草稿，保留供应方已报告的用量
                 }

@@ -1,16 +1,20 @@
 package org.opsli.modulars.generator.table.design;
 
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.*;
 import org.mockito.MockedStatic;
 import org.opsli.api.wrapper.system.user.UserModel;
 import org.opsli.common.exception.ServiceException;
+import org.opsli.core.autoconfigure.properties.GlobalProperties;
 import org.opsli.core.utils.UserUtil;
 import org.opsli.modulars.generator.table.design.TenantModels.Setting;
 import org.opsli.modulars.generator.table.web.ModelController;
+import org.opsli.modulars.generator.table.web.TableDesignController;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.security.access.prepost.PreAuthorize;
 
+import java.net.InetSocketAddress;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -55,6 +59,18 @@ class TenantModelsTest {
     @AfterEach void close() {
         session.close();
         db.execute("SHUTDOWN");
+    }
+
+    @Test void assistantDescribesOnlyTheEnabledModelAndNeverFallsBack() {
+        assertEquals("one", models.capabilities().model());
+        models.save(new Setting("two", true, 8, 1, 0));
+        assertEquals("two", models.capabilities().model());
+        models.generate("设备登记");
+        assertThrows(ServiceException.class, () -> models.generate("设备登记"));
+        models.save(new Setting("two", false, 8, 10, 1));
+        assertEquals("", models.capabilities().model());
+        assertThrows(ServiceException.class, () -> models.generate("设备登记"));
+        verify(client, times(1)).invoke("two", 8, "设备登记");
     }
 
     @Test void tenantSwitchAndStaleVersion() {
@@ -209,6 +225,73 @@ class TenantModelsTest {
         assertFalse(models.configuration().setting().enabled());
         assertEquals(2,models.history(1,1).summary().calls());
         assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM gen_ai_provider",Integer.class));
+    }
+
+    @Test void revisionControllerThroughTenantServiceAndLoopbackModel() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var answers = new java.util.ArrayDeque<>(List.of("""
+                {"update":[{"name":"invoice_no","required":true}],"add":[],"remove":[]}
+                """, """
+                {"update":[{"name":"invoice_no","query":true}],"add":[],"remove":[]}
+                """, "invalid"));
+        server.createContext("/v1/chat/completions", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            var bytes = TableDraft.JSON.writeValueAsBytes(Map.of("usage", Map.of("total_tokens", 7),
+                    "choices", List.of(Map.of("message", Map.of("content", answers.remove())))));
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (var out = exchange.getResponseBody()) { out.write(bytes); }
+        });
+        server.start();
+        try {
+            var url = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1/chat/completions";
+            var service = new TenantModels(new LocalDesignModel(url,"mock","",""),db,credentials);
+            var props = mock(GlobalProperties.class, RETURNS_DEEP_STUBS);
+            when(props.getGenerator().getEnable()).thenReturn(true);
+            var controller = new TableDesignController(new TableDesigner(service)) {{ globalProperties = props; }};
+            var draft = new TableDraft("biz_invoice","开票记录",List.of(
+                    new TableDraft.Field("invoice_no","票号","varchar",false,false,true,true,"")));
+            for (var instruction : List.of("票号必填","票号可查询","无效建议")) {
+                var request = Map.<String,Object>of("draft", TableDraft.JSON.convertValue(draft, Map.class),
+                        "mode","model","version",0,"instruction",instruction);
+                if (instruction.equals("无效建议")) {
+                    assertThrows(ServiceException.class, () -> controller.revise(request));
+                } else {
+                    draft = (TableDraft) controller.revise(request).getData();
+                    assertTrue(draft.fields().getFirst().required());
+                }
+            }
+            assertTrue(draft.fields().getFirst().query());
+            var summary = service.history(1,1).summary();
+            assertEquals(3,summary.calls());
+            assertEquals(2,summary.success());
+            assertEquals(1,summary.failed());
+            assertEquals(21L,summary.tokens());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test void revisionsShareQuotaAndCheckDestinationAndVersion() {
+        var base = new TableDesigner(models).generate("客户管理", "offline");
+        var reply = new LocalDesignModel.Reply(LocalDesignModel.Outcome.SUCCESS,
+                new LocalDesignModel.Usage(2L,3L,5L),base);
+        models.save(new Setting("two",true,8,1,0));
+        when(client.revise(null,null,"two",8,"新增备注",base)).thenReturn(reply);
+        assertThrows(ServiceException.class, () -> models.revise("新增备注",base,0,false));
+        assertThrows(ServiceException.class, () -> models.revise("新增备注",base,1,true));
+        assertEquals(0,models.configuration().usedToday());
+        assertSame(base,models.revise("新增备注",base,1,false));
+        assertThrows(ServiceException.class, () -> models.generate("订单管理"));
+        assertEquals(5L,models.history(1,1).summary().tokens());
+        assertFalse(models.history(1,1).toString().contains("新增备注"));
+        source.setSwitchTenantId("42");
+        models.saveCustom(custom(0,BASE,"fake-credential"));
+        assertThrows(ServiceException.class, () -> models.revise("新增备注",base,1,false));
+        assertEquals(0,models.configuration().usedToday());
+        when(client.revise(java.net.URI.create(BASE+"/v1/chat/completions"),"fake-credential",
+                "sample/model",9,"新增备注",base)).thenReturn(reply);
+        assertSame(base,models.revise("新增备注",base,1,true));
+        assertEquals(1,models.history(1,1).summary().calls());
     }
 
     @Test void lastQuotaIsSharedAcrossInstances() throws Exception {

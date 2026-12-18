@@ -1,6 +1,9 @@
 package org.opsli.modulars.generator.table.design;
 
 import org.opsli.common.exception.ServiceException;
+import org.opsli.core.utils.TenantDictionary.Option;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.MapperFeature;
 import tools.jackson.databind.json.JsonMapper;
@@ -14,7 +17,37 @@ import java.util.regex.Pattern;
 /** 单表草稿只描述业务字段。来自模型和用户编辑的结果经过同一套校验。 */
 public record TableDraft(String tableName, String comments, List<Field> fields) {
     public record Field(String name, String label, String type, boolean required,
-                        boolean query, boolean inList, boolean inForm, String dictionary) {}
+                        boolean query, boolean inList, boolean inForm, String dictionary, List<Option> options) {
+        public Field(String name, String label, String type, boolean required, boolean query,
+                     boolean inList, boolean inForm, String dictionary) {
+            this(name, label, type, required, query, inList, inForm, dictionary, List.of());
+        }
+    }
+
+    // 兼容未提供选项的旧客户端和模型，其他属性仍必须显式提供。
+    static void defaults(JsonNode fields) {
+        if (fields.isArray()) {
+            for (var field : fields) {
+                if (field instanceof ObjectNode node && !node.has("options")) node.putArray("options");
+            }
+        }
+    }
+
+    static void checkOptions(List<Option> options) {
+        if (options == null || options.size() < 2 || options.size() > 20)
+            throw invalid("字典需提供 2 至 20 个选项");
+        var names = new HashSet<String>();
+        var values = new HashSet<String>();
+        for (var item : options) {
+            if (item == null) throw invalid("缺少字典项");
+            label(item.label(), "选项名称");
+            if (item.value() == null || !item.value().matches("[A-Za-z0-9_-]{1,40}"))
+                throw invalid("选项值仅允许 1 至 40 位字母、数字、下划线和短横线");
+            if (!names.add(item.label().toLowerCase(java.util.Locale.ROOT))
+                    || !values.add(item.value().toLowerCase(java.util.Locale.ROOT)))
+                throw invalid("选项名称或值重复");
+        }
+    }
 
     static final JsonMapper JSON = JsonMapper.builder()
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
@@ -40,7 +73,9 @@ public record TableDraft(String tableName, String comments, List<Field> fields) 
     public static TableDraft parse(Object input) {
         TableDraft draft;
         try {
-            draft = JSON.convertValue(input, TableDraft.class);
+            JsonNode data = JSON.valueToTree(input);
+            defaults(data.path("fields"));
+            draft = JSON.treeToValue(data, TableDraft.class);
         } catch (RuntimeException ex) {
             throw invalid("草稿格式错误，请检查必填属性、字段类型及额外属性");
         }
@@ -48,7 +83,7 @@ public record TableDraft(String tableName, String comments, List<Field> fields) 
         return draft.validate();
     }
 
-    private static void name(String value, String what) {
+    static void name(String value, String what) {
         if (value == null || value.length() > 64 || !NAME.matcher(value).matches())
             throw invalid(what + "须以小写字母开头，仅用小写字母、数字和单下划线，最多 64 位");
         if (SourceVersion.isKeyword(value) || RESERVED.contains(value) ||
@@ -56,7 +91,7 @@ public record TableDraft(String tableName, String comments, List<Field> fields) 
             throw invalid(what + "为系统保留名，请更换");
     }
 
-    private static void label(String value, String what) {
+    static void label(String value, String what) {
         if (value == null || !LABEL.matcher(value).matches() || !value.equals(value.strip()))
             throw invalid(what + "须为 1 至 60 个中英文、数字或常用命名字符");
     }
@@ -78,6 +113,11 @@ public record TableDraft(String tableName, String comments, List<Field> fields) 
             if (field.query && !field.inList) throw invalid(at + "查询字段需要显示在列表中");
             if (field.required && !field.inForm) throw invalid(at + "必填字段需要显示在表单中");
             if (field.dictionary == null) throw invalid(at + "缺少字典建议，未设置时请使用空字符串");
+            if (field.options == null) throw invalid(at + "字典选项为空");
+            if (!field.options.isEmpty()) {
+                if (field.dictionary.isEmpty()) throw invalid(at + "字典选项需要编号");
+                checkOptions(field.options);
+            }
             if (!field.dictionary.isEmpty()) {
                 if (!"varchar".equals(field.type)) throw invalid(at + "仅短文本支持字典");
                 name(field.dictionary, at + "字典编号");

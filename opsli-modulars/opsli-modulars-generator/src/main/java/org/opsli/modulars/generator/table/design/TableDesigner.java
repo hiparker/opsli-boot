@@ -56,6 +56,14 @@ public class TableDesigner {
         return offline(description.strip());
     }
 
+    public TableDraft revise(String instruction, String mode, int version, Object draft) {
+        if (instruction == null || instruction.length() > 1000 || instruction.strip().length() < 2)
+            throw invalid("请用 2 至 1000 字说明要修改的字段");
+        if (version < 0 || !("model".equals(mode) || "remote".equals(mode)))
+            throw invalid("请刷新模型配置后重试");
+        return model.revise(instruction.strip(), TableDraft.parse(draft), version, "remote".equals(mode));
+    }
+
     private record Starter(String entity, String columns) {}
 
     private static final List<Starter> STARTERS = List.of(

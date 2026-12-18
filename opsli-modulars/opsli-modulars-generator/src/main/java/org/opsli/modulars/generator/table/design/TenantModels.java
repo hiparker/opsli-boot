@@ -105,7 +105,7 @@ public class TenantModels {
             boolean local = setting.enabled && provider == null && client.configured() && client.models().contains(setting.model);
             boolean remote = setting.enabled && provider != null && credentials.allowed(provider.endpoint);
             return new Capabilities(local, remote, remote ? URI.create(provider.endpoint).getAuthority() : "",
-                    remote ? setting.model : "", setting.version);
+                    local || remote ? setting.model : "", setting.version);
         });
     }
 
@@ -199,16 +199,22 @@ public class TenantModels {
         });
     }
 
+    private enum Destination { LOCAL, REMOTE, CONNECTION_TEST }
+
     public TableDraft generate(String description) {
-        return invoke(description, false, null).reply.draft();
+        return invoke(description, Destination.LOCAL, null, null).reply.draft();
     }
 
     TableDraft generateRemote(String description, int version) {
-        return invoke(description, false, version).reply.draft();
+        return invoke(description, Destination.REMOTE, version, null).reply.draft();
+    }
+
+    TableDraft revise(String instruction, TableDraft base, int version, boolean remote) {
+        return invoke(instruction, remote ? Destination.REMOTE : Destination.LOCAL, version, base).reply.draft();
     }
 
     public TestResult test(int version) {
-        var result = invoke("虚构设备管理，包含设备名称、采购日期", true, version);
+        var result = invoke("虚构设备管理，包含设备名称、采购日期", Destination.CONNECTION_TEST, version, null);
         return new TestResult(result.model, result.elapsedMs, result.reply.usage().total());
     }
 
@@ -218,7 +224,8 @@ public class TenantModels {
 
     private record Invocation(String model, long elapsedMs, LocalDesignModel.Reply reply) {}
 
-    private Invocation invoke(String description, boolean test, Integer version) {
+    private Invocation invoke(String description, Destination expected, Integer version, TableDraft base) {
+        boolean test = expected == Destination.CONNECTION_TEST;
         var actor = Actor.current();
         if (!client.configured() && !credentials.ready()) throw invalid("模型服务未配置");
         if (!slots.tryAcquire()) throw invalid("模型繁忙，请稍后重试");
@@ -236,9 +243,9 @@ public class TenantModels {
                 if (version != null && version != current.version)
                     throw new ServiceException(CoreMsg.SQL_EXCEPTION_UPDATE_CONFLICT);
                 var provider = provider(actor.tenant);
-                if (!test && (version != null) != (provider != null))
+                if (!test && (expected == Destination.REMOTE) != (provider != null))
                     throw invalid("模型服务已变更，请重新打开助手确认发送目标");
-                if (!test && !current.enabled) throw invalid("当前租户未启用模型，请使用离线解析");
+                if (!test && !current.enabled) throw invalid("当前租户未启用模型，请联系管理员在模型管理中启用");
                 if (provider == null && (!client.configured() || !client.models().contains(current.model)))
                     throw invalid("请先配置可用的本机模型");
                 Target destination = provider == null ? new Target(current, null, null)
@@ -246,7 +253,7 @@ public class TenantModels {
                                 credentials.open(actor.tenant, provider.endpoint, provider.sealed));
                 var now = LocalDateTime.now(ZONE);
                 if (used(actor.tenant, now.toLocalDate()) >= current.dailyLimit)
-                    throw invalid("当前租户今日模型调用额度已用完，请使用离线解析");
+                    throw invalid("当前租户今日模型调用额度已用完，请明日再试或联系管理员");
                 db.update("""
                         INSERT INTO gen_ai_call(id,tenant_id,user_id,model_name,purpose,outcome,started_at)
                         VALUES(?,?,?,?,?,'PENDING',?)
@@ -257,8 +264,12 @@ public class TenantModels {
             long start = System.nanoTime();
             LocalDesignModel.Reply reply;
             try {
-                reply = target.endpoint == null ? client.invoke(setting.model, setting.timeoutSeconds, description)
-                        : client.request(target.endpoint, target.secret, setting.model, setting.timeoutSeconds, description);
+                if (base != null) {
+                    reply = client.revise(target.endpoint, target.secret, setting.model, setting.timeoutSeconds, description, base);
+                } else {
+                    reply = target.endpoint == null ? client.invoke(setting.model, setting.timeoutSeconds, description)
+                            : client.request(target.endpoint, target.secret, setting.model, setting.timeoutSeconds, description);
+                }
             } catch (RuntimeException unexpected) {
                 reply = LocalDesignModel.Reply.failure(LocalDesignModel.Outcome.UNAVAILABLE);
             }

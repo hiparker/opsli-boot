@@ -57,6 +57,12 @@ public class DictUtil {
 
     /** 字典Service */
     private static DictDetailApi dictDetailApi;
+    private static TenantDictionary tenantDictionary;
+
+    private static List<DictWrapper> tenantOptions(String code) {
+        return code != null && code.startsWith(TenantDictionary.PREFIX)
+                ? tenantDictionary.lookup(code) : List.of();
+    }
     /** Redis */
     private static RedisTemplate<String, Object> redisTemplate;
 
@@ -71,6 +77,10 @@ public class DictUtil {
         // 判断 工具类是否初始化完成
         ThrowExceptionUtil.isThrowException(!IS_INIT,
                 CoreMsg.OTHER_EXCEPTION_UTILS_INIT);
+
+        var options = tenantOptions(typeCode);
+        if (!options.isEmpty()) return options.stream().filter(o -> o.getDictValue().equals(dictValue))
+                .map(DictWrapper::getDictName).findFirst().orElse(defaultVal);
 
         // 缓存Key
         String cacheKey = CacheUtil.formatKey(RedisConstants.PREFIX_DICT_VALUE + typeCode);
@@ -112,6 +122,10 @@ public class DictUtil {
                 CoreMsg.OTHER_EXCEPTION_UTILS_INIT);
 
 
+        var options = tenantOptions(typeCode);
+        if (!options.isEmpty()) return options.stream().filter(o -> o.getDictName().equals(dictName))
+                .map(DictWrapper::getDictValue).findFirst().orElse(defaultVal);
+
         // 缓存Key
         String cacheKey = CacheUtil.formatKey(RedisConstants.PREFIX_DICT_NAME + typeCode);
 
@@ -148,6 +162,9 @@ public class DictUtil {
         // 判断 工具类是否初始化完成
         ThrowExceptionUtil.isThrowException(!IS_INIT,
                 CoreMsg.OTHER_EXCEPTION_UTILS_INIT);
+
+        var options = tenantOptions(typeCode);
+        if (!options.isEmpty()) return options;
 
         // 缓存Key
         String cacheKey = CacheUtil.formatKey(RedisConstants.PREFIX_DICT_VALUE + typeCode);
@@ -315,8 +332,9 @@ public class DictUtil {
      * 初始化
      */
     @Autowired
-    public  void init(DictDetailApi dictDetailApi,
+    public void init(DictDetailApi dictDetailApi, TenantDictionary tenantDictionary,
                       RedisTemplate<String, Object> redisTemplate) {
+        DictUtil.tenantDictionary = tenantDictionary;
         DictUtil.dictDetailApi = dictDetailApi;
         DictUtil.redisTemplate = redisTemplate;
         IS_INIT = true;
