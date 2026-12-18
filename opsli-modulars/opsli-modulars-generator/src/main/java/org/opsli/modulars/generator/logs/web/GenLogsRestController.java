@@ -15,6 +15,8 @@
  */
 package org.opsli.modulars.generator.logs.web;
 
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.PostMapping;
 import io.swagger.v3.oas.annotations.Operation;
 import org.opsli.modulars.generator.logs.service.GenerationHistory;
 import org.opsli.plugins.generator.strategy.create.CodeBuilder;
@@ -35,6 +37,7 @@ import org.opsli.modulars.generator.logs.entity.GenLogs;
 import org.opsli.modulars.generator.logs.service.IGenLogsService;
 import org.opsli.modulars.generator.logs.wrapper.GenLogsModel;
 import org.opsli.plugins.generator.strategy.create.CodePreview;
+import org.opsli.modulars.generator.logs.service.GenerationBatch;
 import org.opsli.plugins.generator.utils.GeneratorHandleUtil;
 import org.springframework.security.access.prepost.PreAuthorize;
 
@@ -52,6 +55,24 @@ public class GenLogsRestController extends BaseRestController<GenLogs, GenLogsMo
 
     @Autowired
     private GenerationHistory history;
+
+    @PostMapping("/previewBatch")
+    @PreAuthorize("hasAuthority('dev_generator_create')")
+    public ResultWrapper<List<CodePreview>> previewBatch(@RequestBody GenerationBatch batch) {
+        GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
+        return ResultWrapper.getSuccessResultWrapper(IService.previewBatch(batch));
+    }
+
+    @PostMapping("/createBatch")
+    @PreAuthorize("hasAuthority('dev_generator_create')")
+    @OperateLogger(description = "批量生成代码", module = ModuleEnum.MODULE_GENERATOR,
+            operationType = OperationTypeEnum.INSERT, db = true)
+    public void createBatch(@RequestBody GenerationBatch batch, HttpServletResponse response) {
+        GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
+        super.demoError();
+        var files = IService.createBatch(batch);
+        CodeBuilder.INSTANCE.download(batch.selections().getFirst().stamp(), files, response);
+    }
 
     @GetMapping("/history")
     @PreAuthorize("hasAuthority('dev_generator_create')")

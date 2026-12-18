@@ -15,6 +15,11 @@
  */
 package org.opsli.modulars.generator.logs.service.impl;
 
+import org.opsli.modulars.generator.template.service.IGenTemplateService;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.HashSet;
+import java.util.ArrayList;
 import cn.hutool.core.collection.CollUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.apache.commons.lang3.StringUtils;
@@ -41,6 +46,7 @@ import org.opsli.modulars.generator.logs.service.GenerationHistory;
 import org.opsli.modulars.generator.logs.wrapper.GenBuilderModel;
 import org.opsli.modulars.generator.logs.wrapper.GenLogsModel;
 import org.opsli.plugins.generator.strategy.create.CodePreview;
+import org.opsli.modulars.generator.logs.service.GenerationBatch;
 import org.opsli.modulars.generator.table.entity.GenTable;
 import org.opsli.modulars.generator.table.service.IGenTableService;
 import org.opsli.modulars.generator.table.wrapper.GenTableAndColumnModel;
@@ -77,6 +83,8 @@ public class GenLogsServiceImpl extends CrudServiceImpl<GenLogsMapper, GenLogs, 
     private MySQLDatabaseTableMapper databaseMapper;
     @Autowired
     private GenerationHistory history;
+    @Autowired
+    private IGenTemplateService templates;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -158,6 +166,63 @@ public class GenLogsServiceImpl extends CrudServiceImpl<GenLogsMapper, GenLogs, 
         CodeBuilder.INSTANCE.download(preview.stamp(), files, response);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public List<CodePreview> previewBatch(GenerationBatch batch) {
+        return renderBatch(batch, batch.models(false), false);
+    }
+
+    private List<CodePreview> renderBatch(GenerationBatch batch, List<GenLogsModel> models, boolean generating) {
+        var result = new ArrayList<CodePreview>();
+        var folders = new HashSet<String>();
+        long size = 0;
+        for (int i = 0; i < models.size(); i++) {
+            var model = models.get(i);
+            var builder = prepare(model);
+            var template = templates.get(model.getTemplateId());
+            if (template == null || !model.getTableType().equals(template.getTableType())
+                    || !model.getTableType().equals(builder.getModel().getTableType()))
+                throw new ServiceException(50162, "模板与表类型不匹配，请重新选择");
+            String folder = builder.getModel().getTableName();
+            if (!folder.matches("[a-zA-Z0-9_]{1,64}") || !folders.add(folder.toLowerCase(Locale.ROOT)))
+                throw new ServiceException(50168, "表名重复或无法用作目录");
+            String stamp = generating ? batch.selections().get(i).stamp() : null;
+            var preview = batch.bind(i, CodeBuilder.INSTANCE.render(builder, stamp));
+            for (var file : preview.files()) size += file.content().getBytes(StandardCharsets.UTF_8).length;
+            if (size > 8 * 1024 * 1024) throw new ServiceException(50169, "预览总量超过 8 MiB，请分批生成");
+            result.add(preview);
+        }
+        return result;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public List<CodePreview.Source> createBatch(GenerationBatch batch) {
+        var models = batch.models(true);
+        // 固定锁顺序，同一批的所有检查和写入在同一事务内完成。
+        for (String id : models.stream().map(GenLogsModel::getTableId).sorted().toList()) {
+            var rows = iGenTableService.findList(new QueryWrapper<GenTable>().select("id").eq("id", id).last("FOR UPDATE"));
+            if (CollUtil.isEmpty(rows)) throw new GeneratorException(GeneratorMsg.EXCEPTION_CREATE_TABLE_NULL);
+        }
+        var previews = renderBatch(batch, models, true);
+        var selected = new ArrayList<List<CodePreview.Source>>();
+        for (int i = 0; i < models.size(); i++) {
+            var selection = batch.selections().get(i);
+            verifyLog(models.get(i));
+            selected.add(previews.get(i).select(selection.fingerprint(), selection.selected()));
+        }
+        var files = new ArrayList<CodePreview.Source>();
+        for (int i = 0; i < models.size(); i++) {
+            var model = models.get(i);
+            var folder = iGenTableService.get(model.getTableId()).getTableName();
+            if (save(model) == null) throw new GeneratorException(GeneratorMsg.EXCEPTION_CREATE_NULL);
+            history.append(model, previews.get(i).stamp(), selected.get(i));
+            for (var source : selected.get(i))
+                files.add(new CodePreview.Source(folder + "/" + source.path(), source.content()));
+        }
+        return files;
+    }
+
     private void checkTarget(GenLogsModel model) {
         // 首次生成尚无日志行可锁，先锁定所属表的元数据，再检查是否已被其他请求创建。
         if (StringUtils.isBlank(model.getId())) {
@@ -165,6 +230,10 @@ public class GenLogsServiceImpl extends CrudServiceImpl<GenLogsMapper, GenLogs, 
                     .select("id").eq("id", model.getTableId()).last("FOR UPDATE"));
             if (CollUtil.isEmpty(rows)) throw new GeneratorException(GeneratorMsg.EXCEPTION_CREATE_TABLE_NULL);
         }
+        verifyLog(model);
+    }
+
+    private void verifyLog(GenLogsModel model) {
         GenLogsModel last = getByTableId(model.getTableId());
         if (last == null ? StringUtils.isNotBlank(model.getId()) : !last.getId().equals(model.getId())) {
             throw new ServiceException(CoreMsg.SQL_EXCEPTION_UPDATE_CONFLICT);

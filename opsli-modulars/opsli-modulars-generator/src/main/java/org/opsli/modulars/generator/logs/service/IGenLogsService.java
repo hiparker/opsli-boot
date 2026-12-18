@@ -15,6 +15,7 @@
  */
 package org.opsli.modulars.generator.logs.service;
 
+import java.util.List;
 import org.opsli.core.base.service.interfaces.CrudServiceInterface;
 import org.opsli.modulars.generator.logs.entity.GenLogs;
 import org.opsli.modulars.generator.logs.wrapper.GenLogsModel;
@@ -49,6 +50,10 @@ public interface IGenLogsService extends CrudServiceInterface<GenLogs, GenLogsMo
      * @return Model
      */
     GenLogsModel getByTableId(String tableId);
+
+    List<CodePreview> previewBatch(GenerationBatch batch);
+
+    List<CodePreview.Source> createBatch(GenerationBatch batch);
 
     CodePreview preview(GenLogsModel model);
 
