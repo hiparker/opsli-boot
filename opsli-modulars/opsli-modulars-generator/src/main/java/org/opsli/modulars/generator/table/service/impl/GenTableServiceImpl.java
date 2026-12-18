@@ -136,6 +136,7 @@ public class GenTableServiceImpl extends CrudServiceImpl<GenTableMapper, GenTabl
                 tableColumnModel.setTableId(tableModel.getId());
             }
             iGenTableColumnService.insertBatch(columnList);
+            model.setId(tableModel.getId());
         }
     }
 

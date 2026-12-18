@@ -49,3 +49,19 @@ python3 db-file/2.2-springboot3/react/verify_generated.py \
 脚本移除临时类路径中的内置汽车类及 Mapper XML，检查每个 ZIP 的 8 个后端文件，分别编译 7 个 Java 源文件。省略 `--output` 时只检查编译。指定输出时，用最后一个 ZIP 的编译结果和 XML 生成仅供隔离联调的 JAR，不覆盖原文件
 
 使用与测试服务相同的隔离配置启动 `car-test.jar`，将两个 ZIP 的页面分别放入对应 React 应用，在前端仓库使用已授权的租户测试账号运行 `pnpm exec playwright test -g '生成的汽车页面'`。验证日期、增删改查和 Excel 导出后移除临时页面、JAR 和一次性服务
+
+## 验证 AI 生成的客户管理模块
+
+在独立的 MySQL 和 Redis 上测试。按前端「模块接入」说明将客户草稿保存为 `biz_customer`，包路径 `org.opsli.modulars`，模块 `crm`，子模块 `customer`。用 Arco 和 Ant Design 模板各下载一次完整 ZIP，两个包均应包含 7 个 Java 文件、1 个 Mapper XML 和 2 个页面文件。核对差异后确认建表。仅使用自己审查过的模板和可信源码
+
+```sh
+./mvnw -pl opsli-starter -am package
+python3 db-file/2.2-springboot3/react/verify_generated.py \
+  opsli-starter/target/opsli-starter-1.6.2.jar \
+  "$OPSLI_GENERATED_OUTPUT/arco.zip" "$OPSLI_GENERATED_OUTPUT/antd.zip" \
+  --sample customer --output "$OPSLI_GENERATED_OUTPUT/customer-test.jar"
+```
+
+脚本分别编译两套 Java 源码，核对页面文件是否齐全。指定 `--output` 后，用最后一个 ZIP 的 Java 结果和 XML 写入新的隔离测试 JAR。此操作不会部署，也不会替你合并手写代码。省略 `--sample` 时仍按原有汽车样例验证
+
+启动测试 JAR，将两个页面文件放入各自应用的 `src/views/modules/crm/customer/`，分别执行类型检查与生产构建。选择路径为 `/crm` 的业务目录预览并确认生成菜单，给隔离账号授权后重新登录。按前端验收说明验证 `/crm/customer`。客户示例不需要额外的预置客户表或角色授权脚本

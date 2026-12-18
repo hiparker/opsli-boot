@@ -147,7 +147,7 @@ public class GenTableRestController extends BaseRestController<GenTable, GenTabl
         // 调用新增方法
         IService.insertAny(model);
 
-        return ResultWrapper.getSuccessResultWrapperByMsg("新增表成功");
+        return ResultWrapper.getSuccessResultWrapper(model.getId()).setMsg("新增表成功");
     }
 
     /**

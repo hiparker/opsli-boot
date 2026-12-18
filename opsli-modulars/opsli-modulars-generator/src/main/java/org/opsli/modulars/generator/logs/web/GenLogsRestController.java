@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.PostMapping;
 import io.swagger.v3.oas.annotations.Operation;
 import org.opsli.modulars.generator.logs.service.GenerationHistory;
+import org.opsli.modulars.generator.logs.service.MenuReview;
 import org.opsli.plugins.generator.strategy.create.CodeBuilder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -56,6 +57,27 @@ public class GenLogsRestController extends BaseRestController<GenLogs, GenLogsMo
 
     @Autowired
     private GenerationHistory history;
+
+    @Autowired
+    private MenuReview menus;
+
+    @PostMapping("/menuPreview")
+    @PreAuthorize("hasAuthority('dev_generator_createMenu') and hasAuthority('system_menu_select')")
+    public ResultWrapper<?> menuPreview(String menuParentId, String tableId) {
+        GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
+        return ResultWrapper.getSuccessResultWrapper(menus.preview(menuParentId, tableId));
+    }
+
+    @PostMapping("/confirmMenu")
+    @PreAuthorize("hasAuthority('dev_generator_createMenu') and hasAuthority('system_menu_select')")
+    @OperateLogger(description = "确认生成菜单",
+            module = ModuleEnum.MODULE_GENERATOR, operationType = OperationTypeEnum.INSERT, db = true)
+    public ResultWrapper<?> confirmMenu(String menuParentId, String tableId, String fingerprint) {
+        GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
+        super.demoError();
+        menus.confirm(menuParentId, tableId, fingerprint);
+        return ResultWrapper.getSuccessResultWrapper();
+    }
 
     @Operation(summary = "核对批量选表并读取各表最近一次生成参数")
     @PostMapping("/batchDefaults")
