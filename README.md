@@ -1,4 +1,4 @@
-# OPSLI 快速开发平台 (v3.1.2)
+# OPSLI 快速开发平台 (v3.1.3)
 <div align="center">
  <img width="500" src="https://gitee.com/hiparker/opsli-ui/raw/master/repository-images/logo.png"/>
  <br/> <br/>
@@ -10,7 +10,7 @@
 
 > OPSLI 是一款低代码快速开发平台，零代码开发，致力于做更简洁的后台管理系统！
 
-> **OPSLI v3.1.2** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
+> **OPSLI v3.1.3** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
 
 ## 地址
 
@@ -23,7 +23,7 @@
 
 ## 技术选型
 
-### 前端（`opsli-ui` v3.1.2）
+### 前端（`opsli-ui` v3.1.3）
 
 - **React 18.3 + TypeScript 5.9 + Vite 8** 双前端工作台：
   - `opsli-arco`（Arco Design 2）
@@ -57,6 +57,17 @@
 默认运行单元测试和本地集成测试，使用内存数据库，无需连接业务库。仅在独立压测环境中执行 `./mvnw -pl opsli-modulars/opsli-modulars-system -am -Dtest=LimiterLoadIT -Dsurefire.failIfNoSpecifiedTests=false test`，该命令会向本机 8080 端口发出 1000 次请求
 
 MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注册一次。编辑数据时请回传查询得到的 `version`，若收到业务码 `10107`，请刷新数据并核对修改，避免直接重试。旧客户端不传 `version` 仍可更新，这类写入无法检测并发修改
+
+### v3.1.3 跨页选表、生成方案、批量检测和增量生成
+
+- `POST /api/v1/generator/logs/batchDefaults` 只读核对 2 至 10 张同类型表，要求同时具备 `dev_generator_select` 和 `dev_generator_create` 权限。请求 `tables` 数组按顺序提供 `id`、`tableName` 和 `tableType`，响应逐项返回 `tableId`、当前描述 `comments` 和最近生成记录 `last`
+- 表名或类型变化、记录不可见时拒绝整个清单，提示重新选表。该接口不保存生成记录，预览和下载沿用原有指纹及版本校验
+- 生成方案接口位于 `/api/v1/generator/plans`，需要查询和生成权限。`GET /list` 仅返回当前租户和账号的方案，`POST /save` 保存公共配置及有序表清单，更新与 `POST /delete` 必须带方案 ID 和版本。冲突返回 `10107`，同名返回 `50173`。不保存生成记录版本、文件选择和源码
+- `POST /api/v1/generator/table/inspectBatch` 接受 `{"ids":["1","2"]}`，需查询权限。只读检测 2 至 10 张不同表，按请求顺序返回报告或该表的业务错误，不执行同步
+- 单表及批量预览的 `changes` 与文件一一对应，取值为 `NEW`、`CHANGED`、`SAME`。按租户、账号、表、模板和完整相对路径比较内容摘要，忽略换行差异及内置 Java 模板的生成时间注释。首次升级无摘要时，从该表最近 10 次历史中找同模板的最新文件，未找到的按新增处理
+- 下载时仍需提交预览指纹和文件编号。批量可用 `skip: true` 并传空字符串 `selected` 跳过整张表，仍校验版本和指纹，整批至少选择一个文件。摘要与历史在同一事务更新，只更新实际选中的文件。跳过表不写生成记录和历史
+- 修复 `PackageUtil` 扫描 JAR 时类加载或过滤器异常导致文件句柄泄漏的问题
+- 从 3.1.2 升级前备份并暂停生成和同步，执行 [generator/3.1.3.sql](db-file/2.2-springboot3/generator/3.1.3.sql) 新增 `gen_code_plan`、`gen_code_file`。先升级全部后端实例，再更新 React 双前端，最后恢复操作。旧版单表及批量生成接口保留
 
 ### v3.1.2 批量生成、个人预设和结构检测与历史对比
 
@@ -165,7 +176,7 @@ MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注�
 
 **代码生成**：采用自研的代码生成器 + JFinal Enjoy 模板引擎，内置 `ReactArcoDesign` / `ReactAntDesign` 与经典模板，在线可视化生成并导出前后端代码，支持在线编辑自定义代码模板
 
-生成预览与按文件下载共用 `dev_generator_create` 权限。按需依次执行 [生成历史升级脚本](db-file/2.2-springboot3/generator/3.1.1.sql) 和 [个人预设升级脚本](db-file/2.2-springboot3/generator/3.1.2.sql)，再升级全部后端，最后更新两套 React 前端。Vue 2 仍可按原接口直接下载全量 ZIP
+生成预览与按文件下载共用 `dev_generator_create` 权限。按需依次执行 [生成历史升级脚本](db-file/2.2-springboot3/generator/3.1.1.sql)、[个人预设升级脚本](db-file/2.2-springboot3/generator/3.1.2.sql) 和 [生成方案与增量摘要升级脚本](db-file/2.2-springboot3/generator/3.1.3.sql)，再升级全部后端，最后更新两套 React 前端。Vue 2 仍可按原接口直接下载全量 ZIP
 
 - `POST /api/v1/generator/logs/preview` 使用与生成相同的表单参数，返回按路径排序的 `files`、预览时间 `stamp` 与内容指纹 `fingerprint`，不保存生成记录
 - `GET /api/v1/generator/logs/create` 在原参数上附加 `stamp`、`fingerprint` 与逗号分隔的 `selected` 文件下标（从 0 开始）。服务端重新渲染，核对全部文件路径和内容后仅打包所选文件。超过 30 分钟或内容变化返回 `50145`，生成记录冲突返回 `10107`。更新时请回传查询所得的 `id` 和 `version`，包括初始版本 0
