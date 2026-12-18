@@ -1,4 +1,4 @@
-# OPSLI 快速开发平台 (v3.1.1)
+# OPSLI 快速开发平台 (v3.1.2)
 <div align="center">
  <img width="500" src="https://gitee.com/hiparker/opsli-ui/raw/master/repository-images/logo.png"/>
  <br/> <br/>
@@ -10,7 +10,7 @@
 
 > OPSLI 是一款低代码快速开发平台，零代码开发，致力于做更简洁的后台管理系统！
 
-> **OPSLI v3.1.1** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
+> **OPSLI v3.1.2** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
 
 ## 地址
 
@@ -23,7 +23,7 @@
 
 ## 技术选型
 
-### 前端（`opsli-ui` v3.1.1）
+### 前端（`opsli-ui` v3.1.2）
 
 - **React 18.3 + TypeScript 5.9 + Vite 8** 双前端工作台：
   - `opsli-arco`（Arco Design 2）
@@ -57,6 +57,16 @@
 默认运行单元测试和本地集成测试，使用内存数据库，无需连接业务库。仅在独立压测环境中执行 `./mvnw -pl opsli-modulars/opsli-modulars-system -am -Dtest=LimiterLoadIT -Dsurefire.failIfNoSpecifiedTests=false test`，该命令会向本机 8080 端口发出 1000 次请求
 
 MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注册一次。编辑数据时请回传查询得到的 `version`，若收到业务码 `10107`，请刷新数据并核对修改，避免直接重试。旧客户端不传 `version` 仍可更新，这类写入无法检测并发修改
+
+### v3.1.2 批量生成、个人预设和结构检测与历史对比
+
+从 3.1.1 升级时先备份数据库，执行 [3.1.2.sql](db-file/2.2-springboot3/generator/3.1.2.sql) 新建个人预设表，再升级全部后端实例，最后更新两套 React 前端。旧库还需先完成 3.1.1 的生成历史表升级。新库 Dockerfile 已包含两份增量，已有库不要重放初始化脚本
+
+- `POST /api/v1/generator/logs/previewBatch` 与 `createBatch` 使用 `dev_generator_create` 权限。一次独立生成 2 至 10 张同类型的表，预览源码总量不超过 8 MiB。下载前重新渲染并检查整批参数、指纹和选择编号。各表记录及历史在同一事务中保存，成功后按表名分目录输出 ZIP。若传输中断，可在各表的生成历史中核对已保存的版本
+- `/api/v1/generator/presets` 下的个人预设使用同一生成权限，按租户、账号和表类型隔离。只保存包路径、模块名、作者和模板，更新及删除校验版本
+- `GET /api/v1/generator/table/inspect?id=表ID` 使用 `dev_generator_select` 权限，只读比较 MySQL 字段名、支持的字段类型、长度、精度、主键和非空约束。未覆盖索引、默认值、注释和列顺序。检测不触发 DDL 或变更同步状态，实际同步仍需独立权限和预览确认
+
+- Arco 和 Ant Design 可跨页对比两次生成的文件和参数。单表生成在事务提交后发送 ZIP，避免连续生成后历史列表暂时缺少最新记录。下载中断可在生成历史中重新下载
 
 ### v3.1.1 代码生成与历史回溯
 
@@ -155,7 +165,7 @@ MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注�
 
 **代码生成**：采用自研的代码生成器 + JFinal Enjoy 模板引擎，内置 `ReactArcoDesign` / `ReactAntDesign` 与经典模板，在线可视化生成并导出前后端代码，支持在线编辑自定义代码模板
 
-生成预览与按文件下载共用 `dev_generator_create` 权限。先执行 [生成历史升级脚本](db-file/2.2-springboot3/generator/3.1.1.sql)，再升级全部后端，最后更新两套 React 前端。脚本仅创建历史表，可重复执行。Vue 2 仍可按原接口直接下载全量 ZIP
+生成预览与按文件下载共用 `dev_generator_create` 权限。按需依次执行 [生成历史升级脚本](db-file/2.2-springboot3/generator/3.1.1.sql) 和 [个人预设升级脚本](db-file/2.2-springboot3/generator/3.1.2.sql)，再升级全部后端，最后更新两套 React 前端。Vue 2 仍可按原接口直接下载全量 ZIP
 
 - `POST /api/v1/generator/logs/preview` 使用与生成相同的表单参数，返回按路径排序的 `files`、预览时间 `stamp` 与内容指纹 `fingerprint`，不保存生成记录
 - `GET /api/v1/generator/logs/create` 在原参数上附加 `stamp`、`fingerprint` 与逗号分隔的 `selected` 文件下标（从 0 开始）。服务端重新渲染，核对全部文件路径和内容后仅打包所选文件。超过 30 分钟或内容变化返回 `50145`，生成记录冲突返回 `10107`。更新时请回传查询所得的 `id` 和 `version`，包括初始版本 0
