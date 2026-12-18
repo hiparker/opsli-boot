@@ -37,6 +37,8 @@ import org.opsli.plugins.generator.factory.GeneratorFactory;
 import org.opsli.plugins.generator.utils.EnjoyUtil;
 import org.opsli.plugins.generator.utils.GenTemplateUtil;
 import org.opsli.plugins.generator.utils.GeneratorHandleUtil;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.ByteArrayOutputStream;
@@ -114,7 +116,19 @@ public enum CodeBuilder {
         }
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         ZipUtils.toZip(files, bytes);
-        IoUtil.write(getOutputStream(response, stamp), true, bytes.toByteArray());
+
+        // 打包失败仍可回滚。提交历史和版本后再发送 ZIP，避免下载完成后的查询读到旧记录。
+        Runnable send = () -> IoUtil.write(getOutputStream(response, stamp), true, bytes.toByteArray());
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            send.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                send.run();
+            }
+        });
     }
 
     private CodePreview.Source createCode(GenBuilderModel builderModel, GenTemplateDetailModel templateModel,
