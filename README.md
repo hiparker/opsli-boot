@@ -1,4 +1,4 @@
-# OPSLI 快速开发平台 (v3.2.0)
+# OPSLI 快速开发平台 (v3.2.1)
 <div align="center">
  <img width="500" src="https://gitee.com/hiparker/opsli-ui/raw/master/repository-images/logo.png"/>
  <br/> <br/>
@@ -10,7 +10,7 @@
 
 > OPSLI 是一款低代码快速开发平台，零代码开发，致力于做更简洁的后台管理系统！
 
-> **OPSLI v3.2.0** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
+> **OPSLI v3.2.1** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
 
 ## 地址
 
@@ -23,7 +23,7 @@
 
 ## 技术选型
 
-### 前端（`opsli-ui` v3.2.0）
+### 前端（`opsli-ui` v3.2.1）
 
 - **React 18.3 + TypeScript 5.9 + Vite 8** 双前端工作台：
   - `opsli-arco`（Arco Design 2）
@@ -58,36 +58,56 @@
 
 MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注册一次。编辑数据时请回传查询得到的 `version`，若收到业务码 `10107`，请刷新数据并核对修改，避免直接重试。旧客户端不传 `version` 仍可更新，这类写入无法检测并发修改
 
-### v3.2.0 · AI 业务设计助手
+### AI 业务设计助手
 
-助手只生成、校验单表业务草稿。需启用代码生成器，同时具备 `dev_generator_select` 和 `dev_generator_insert` 权限。草稿不存库，不自动建表、生成代码、写菜单或授权
+助手生成、校验单表业务草稿，可在编辑时匹配字典。需启用代码生成器，同时具备 `dev_generator_select` 和 `dev_generator_insert` 权限。草稿不存库，不自动建表、生成代码、写菜单或授权
 
 | 接口 | 用途 |
 | --- | --- |
 | `GET /api/v1/generator/design/capabilities` | 返回本机与远程模式的可用状态，远程启用时返回目标主机、模型名和配置版本，不探测连接 |
-| `POST /api/v1/generator/design/draft` | 例如 `{"mode":"offline","description":"客户管理，包含客户名称、联系人、手机号、行业、跟进状态"}`，支持 2 到 1000 字 |
+| `POST /api/v1/generator/design/draft` | 使用当前启用的模型，远程请求示例 `{"mode":"remote","version":1,"description":"帮我设计开票记录"}`。版本取自 capabilities，需求支持 2 到 1000 字 |
+| `POST /api/v1/generator/design/revise` | v3.2.1 新增。传入 `draft`、`instruction`（2 到 1000 字）、`mode`（`model` 或 `remote`）和 `version`（取自 capabilities），返回校验后的候选草稿 |
 | `POST /api/v1/generator/design/validate` | 提交编辑后的草稿，复核字段和生成器已有表名，成功后可带入新增向导 |
 
-草稿包含 `tableName`、`comments` 和 1 至 30 个 `fields`。每个字段需提供 `name`、`label`、`type`、布尔值 `required` / `query` / `inList` / `inForm` 及 `dictionary`（未建议时为空字符串）。类型限 `varchar`、`text`、`int`、`decimal`、`date`、`datetime`。拒绝额外属性，主键和审计列由向导统一补充
+草稿包含 `tableName`、`comments` 和 1 至 30 个 `fields`。每个字段需提供 `name`、`label`、`type`、布尔值 `required` / `query` / `inList` / `inForm` 及 `dictionary`（未建议时为空字符串），枚举字段可附带 `options`。类型限 `varchar`、`text`、`int`、`decimal`、`date`、`datetime`。拒绝额外属性，主键和审计列由向导统一补充
 
-离线生成使用内置规则，支持仅描述业务或列出字段。点击「本机生成」或「远程生成」时，需求直接交由相应模型设计，无需预先列举字段。可选的 `model` 模式仅支持受信任的本机 Chat Completions 服务，设置 `OPSLI_DESIGN_ENDPOINT=http://127.0.0.1:端口/v1/chat/completions`（将端口替换为实际数字）及 `OPSLI_DESIGN_MODEL` 后重启。服务需要能直接返回包含草稿 JSON 的 `choices[0].message.content` 字符串。请确保本机服务不会转发请求到外部，仅使用虚构业务描述。服务端不携带业务表、登录凭据或历史会话，不跟随重定向，单实例最多 2 个并发请求，限时 20 秒、响应上限 128 KiB。未配置时手动新增和离线解析仍可使用
+点击「生成草稿」后直接调用当前租户启用的模型，无需预先列举字段。可选的 `model` 模式仅支持受信任的本机 Chat Completions 服务，设置 `OPSLI_DESIGN_ENDPOINT=http://127.0.0.1:端口/v1/chat/completions`（将端口替换为实际数字）及 `OPSLI_DESIGN_MODEL` 后重启。服务需要能直接返回包含草稿 JSON 的 `choices[0].message.content` 字符串。请确保本机服务不会转发请求到外部，仅使用虚构业务描述。服务端不携带业务表、登录凭据或历史会话，不跟随重定向，单实例最多 2 个并发请求，限时 20 秒、响应上限 128 KiB。模型未配置时可以使用生成器的手动新增功能
+
+#### 继续修改草稿
+
+新接口沿用首次生成的权限、演示模式限制、租户额度和调用记录。每轮先验证当前草稿，再核对目标类型和配置版本。发送给模型的用户内容只有当前表名、表描述、字段配置和本次修改要求，不读取业务记录，不附带历史对话。草稿和指令不写入调用记录。停止等待后已发出的请求仍可能消耗额度
+
+修改时模型应返回 `{"add":[],"update":[{"name":"invoice_no","required":true}],"remove":[]}` 形式的 JSON。新增列须给全属性，修改列按原名定位且仅列出需变更的属性，删除列须列出原名。服务端保留其余字段与表信息，拒绝冲突、重复操作和不合规的合并结果。客户端按字段展示差异、选择采纳，带入向导时再调用 validate。字典的显示名称和存储值不会自动随草稿发给模型，字段的字典编号仍会发送
+
+#### v3.2.1 智能字典与表单
+
+从 3.2.0 升级，先备份数据库并暂停生成与同步，执行 [generator/3.2.1.sql](db-file/2.2-springboot3/generator/3.2.1.sql)，再更新全部后端实例和两套 React。空库使用本目录 MySQL Dockerfile 时已包含该脚本。脚本可重复执行，只新增 `gen_design_dict`，不修改共享字典和角色授权
+
+| 接口 | 所需权限与行为 |
+| --- | --- |
+| `GET /api/v1/generator/design/dictionary/matches` | 生成器查询、新增及 `system_dict_select`。按 `code`、`label` 匹配本租户和有选项的共享字典，可传 `search` 主动搜索 |
+| `POST /api/v1/generator/design/dictionary/create` | 在匹配权限上另需 `system_dict_insert`。提交 `code`、`name` 和 `options`，按登录会话决定租户，演示模式禁止写入 |
+
+- 草稿生成或修改可在同一次响应中返回选项，例如 `[{"label":"待开票","value":"pending"},{"label":"已开票","value":"issued"}]`。仅支持设置了字典编号的短文本，选项为 2 至 20 个，名称和值分别去重。建议可能增加单次请求的 Token 用量，匹配、编辑、创建和关联均不调用模型
+- 共享字典不含租户列。新字典单独按租户存储，编号自动加 `tdict_` 前缀。通过原有 `getDictListByCode` 接口读取，租户选项不进入共享 Redis 缓存。创建前请核对编号和选项，确认后立即写入，撤销或关闭草稿不会删除字典。租户字典在助手中查找和复用，不会出现在共享字典管理列表
+- 建议的手机号、邮箱、金额和整数校验可在向导中调整。新生成的 React 表单对 2 至 3 个短选项使用单选，其余使用下拉，字典查询条件保持下拉
 
 #### 租户模型管理
 
 从 3.1.4 升级时，先备份并暂停生成与同步，执行 [generator/3.2.0.sql](db-file/2.2-springboot3/generator/3.2.0.sql)，升级全部后端实例后再更新两套 React。已执行过 v3.2.0 前几轮脚本的开发库也要重新执行当前脚本，补建 `gen_ai_provider`。脚本新增租户配置表 `gen_ai_setting`、服务地址及密钥密文表 `gen_ai_provider`、调用记录表 `gen_ai_call` 和「模型管理」按钮，不自动授权。给指定角色同时授权 `dev_generator_select`、`dev_generator_model` 后刷新权限并重新登录。演示模式限制保存、连接测试和模型生成
 
 - 各实例使用一致的本机服务配置。`OPSLI_DESIGN_MODELS` 为逗号分隔的模型白名单，未配置时只允许 `OPSLI_DESIGN_MODEL`。设置白名单和地址、留空默认模型时，新租户需自行选择并启用。提供白名单内的默认模型时，未初始化租户沿用第一轮配置，默认启用、20 秒超时、每日 100 次。可选的服务凭据 `OPSLI_DESIGN_API_KEY` 仅在服务端设置
-- 每个租户独立维护一套配置。连接测试使用固定虚构需求，校验完整草稿，允许在开启助手前测试。按北京时间自然日计次，测试与生成共用额度，已发起的失败请求也计入。离线解析、超额拦截不计。停止等待不撤销服务端请求
+- 每个租户独立维护一套配置。连接测试使用固定虚构需求，校验完整草稿，允许在开启助手前测试。按北京时间自然日计次，测试与生成共用额度，已发起的失败请求也计入。超额拦截不计。停止等待不撤销服务端请求
 - 记录时间、用户 ID、模型、用途、状态、耗时和已上报用量，不记录需求正文、响应正文、地址或凭据。缺少总 Token 时，若输入输出均有上报则相加，否则标记未上报。进程中断导致的待回执记录仍占额度，不计为成功或失败
 
 #### 自定义 HTTPS 模型（第四轮）
 
-1. 运维在所有实例配置相同的环境变量并重启。未配置时不能新增或调用自定义服务，离线解析仍可用
+1. 运维在所有实例配置相同的环境变量并重启。未配置时不能新增或调用自定义服务
    - `OPSLI_DESIGN_MASTER_KEY` 使用 32 个随机字节的 Base64 编码，可用 `openssl rand -base64 32` 生成。保存在独立的密钥管理系统并备份，切勿提交到仓库。更换主密钥不会自动重新加密，需保留旧密钥用于恢复或让各租户重新录入 API Key
    - `OPSLI_DESIGN_ALLOWED_ENDPOINTS` 填逗号分隔的可信 HTTPS 地址，按补全后的完整接口精确匹配。根地址补 `/v1/chat/completions`，版本路径补 `/chat/completions`，也可填写完整接口。补全后最多 512 个字符，不支持账号、查询参数、片段、重定向。只允许经过审核的服务，并限制服务器出站访问
 2. 通过 HTTPS 访问 OPSLI。在「代码生成器 → 模型管理 → 配置自定义服务」录入地址、模型名和 API Key。每个租户维护一套配置。管理页面可查看地址，密钥使用 AES-256-GCM 加密并绑定租户和目标地址，接口不回显密钥。原地址留空密钥时沿用旧值，更换地址需重新录入
 3. 保持「允许助手调用」关闭，保存后点击「测试连接」。测试会向服务发送固定的虚构设备需求并校验返回的单表草稿，可能计费。测试成功后按需开启调用并再次保存
-4. 助手默认离线。用户明确选择远程服务后才提交 `mode=remote` 和当前配置的 `version`，配置变化时需重新确认。原有 `mode=model` 只调用本机服务。移除自定义服务会删除本租户的密钥密文并停用助手调用，保留调用记录
+4. 根据当前租户的模型配置自动确定调用目标。远程服务仅在用户点击生成后才提交 `mode=remote` 和当前配置的 `version`，配置变化时需重新确认。`mode=model` 只调用本机服务。保留 v3.2.0 旧客户端明确请求的 `mode=offline`，不会外发。新版助手不使用此模式，模型失败也不会降级为规则解析。移除自定义服务会删除本租户的密钥密文并停用助手调用，保留调用记录
 
 | 接口（前缀 `/api/v1/generator/models`） | 说明 |
 | --- | --- |
@@ -241,7 +261,7 @@ MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注�
 - `POST syncScript` 需 `dev_generator_sync`，同样传入表和指纹，支持 1 至 10 张表。服务端重新计算 SQL，返回 UTF-8 脚本文本，不执行、不更新状态。导出后离线执行不再自动复核指纹，请核对目标库并备份
 - MySQL DDL 会隐式提交。批量执行途中失败会中止，需逐表检查 `success`、`failed`、`skipped`，不能仅凭外层响应判断成功。同步状态更新失败时 DDL 可能已提交，请重新检测并核对实际状态
 
-生成预览与按文件下载共用 `dev_generator_create` 权限。按需依次执行 [生成历史升级脚本](db-file/2.2-springboot3/generator/3.1.1.sql)、[个人预设升级脚本](db-file/2.2-springboot3/generator/3.1.2.sql)、[生成方案与增量摘要升级脚本](db-file/2.2-springboot3/generator/3.1.3.sql)、[检测历史升级脚本](db-file/2.2-springboot3/generator/3.1.4.sql) 和 [模型管理升级脚本](db-file/2.2-springboot3/generator/3.2.0.sql)，再升级全部后端，最后更新两套 React 前端。Vue 2 仍可按原接口直接下载全量 ZIP
+生成预览与按文件下载共用 `dev_generator_create` 权限。按需依次执行 [生成历史升级脚本](db-file/2.2-springboot3/generator/3.1.1.sql)、[个人预设升级脚本](db-file/2.2-springboot3/generator/3.1.2.sql)、[生成方案与增量摘要升级脚本](db-file/2.2-springboot3/generator/3.1.3.sql)、[检测历史升级脚本](db-file/2.2-springboot3/generator/3.1.4.sql)、[模型管理升级脚本](db-file/2.2-springboot3/generator/3.2.0.sql) 和 [租户字典升级脚本](db-file/2.2-springboot3/generator/3.2.1.sql)，再升级全部后端，最后更新两套 React 前端。Vue 2 仍可按原接口直接下载全量 ZIP
 
 - `POST /api/v1/generator/logs/preview` 使用与生成相同的表单参数，返回按路径排序的 `files`、预览时间 `stamp` 与内容指纹 `fingerprint`，不保存生成记录
 - `GET /api/v1/generator/logs/create` 在原参数上附加 `stamp`、`fingerprint` 与逗号分隔的 `selected` 文件下标（从 0 开始）。服务端重新渲染，核对全部文件路径和内容后仅打包所选文件。超过 30 分钟或内容变化返回 `50145`，生成记录冲突返回 `10107`。更新时请回传查询所得的 `id` 和 `version`，包括初始版本 0
