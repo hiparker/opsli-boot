@@ -1,6 +1,13 @@
 package org.opsli.modulars.generator.logs.service.impl;
 
 import org.junit.jupiter.api.Test;
+import org.opsli.modulars.generator.table.entity.GenTable;
+import org.opsli.modulars.generator.table.service.IGenTableService;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import org.opsli.modulars.generator.column.wrapper.GenTableColumnModel;
 
 import org.opsli.common.exception.ServiceException;
@@ -28,7 +35,10 @@ class GenLogsServiceImplTest {
 
         @Override
         public GenLogsModel getByTableId(String tableId) {
-            return null;
+            if (!"existing".equals(tableId)) return null;
+            var latest = new GenLogsModel();
+            latest.setId("42");
+            return latest;
         }
     }
 
@@ -53,6 +63,10 @@ class GenLogsServiceImplTest {
     @Test
     void insertResetsClientVersionAndNormalizesModuleNames() {
         var model = new GenLogsModel();
+        var tables = mock(IGenTableService.class);
+        when(tables.findList(any())).thenReturn(List.of(new GenTable()));
+        ReflectionTestUtils.setField(service, "iGenTableService", tables);
+        model.setTableId("fresh");
         model.setVersion(5);
         model.setModuleName("Order");
         model.setSubModuleName("Detail");
@@ -66,6 +80,7 @@ class GenLogsServiceImplTest {
     void updatePreservesEvenTheInitialVersion() {
         var model = new GenLogsModel();
         model.setId("42");
+        model.setTableId("existing");
         model.setVersion(0);
         service.create(model, response);
         assertThat(service.saved.getVersion()).isZero();
@@ -75,6 +90,7 @@ class GenLogsServiceImplTest {
     void oldClientsCanOmitVersionOnUpdate() {
         var model = new GenLogsModel();
         model.setId("42");
+        model.setTableId("existing");
         service.create(model, response);
         assertThat(service.saved.getVersion()).isNull();
         assertThat(service.saved.getId()).isEqualTo("42");
@@ -91,10 +107,25 @@ class GenLogsServiceImplTest {
         };
         var model = new GenLogsModel();
         model.setId("42");
+        model.setTableId("existing");
         model.setVersion(3);
         var error = assertThrows(ServiceException.class, () -> conflicting.create(model, response));
         assertThat(error.getCode()).isEqualTo(10107);
         assertThat(response.getHeader("Content-Disposition")).isNull();
+        assertThat(response.getContentAsByteArray()).isEmpty();
+    }
+
+    @Test
+    void rejectsCrossTableIdAndConcurrentInitialInsertBeforeSaving() {
+        var tables = mock(IGenTableService.class);
+        when(tables.findList(any())).thenReturn(List.of(new GenTable()));
+        ReflectionTestUtils.setField(service, "iGenTableService", tables);
+        var model = new GenLogsModel();
+        model.setTableId("existing");
+        assertThrows(ServiceException.class, () -> service.createReviewed(model, "time", "hash", "0", response));
+        model.setId("99");
+        assertThrows(ServiceException.class, () -> service.create(model, response));
+        assertThat(service.saved).isNull();
         assertThat(response.getContentAsByteArray()).isEmpty();
     }
 

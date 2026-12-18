@@ -15,6 +15,13 @@ EXPECTED = {
 }
 
 
+DETAIL = {
+    "TestMaintenance.java", "TestMaintenanceMapper.java", "TestMaintenanceMapper.xml",
+    "TestMaintenanceModel.java", "TestMaintenanceRestController.java",
+    "ITestMaintenanceService.java", "TestMaintenanceServiceImpl.java",
+}
+
+
 def prepare_libs(boot, lib):
     replacements = {}
     for name in boot.namelist():
@@ -42,14 +49,15 @@ def compile_sample(archive, root, lib):
     sources.mkdir()
     with ZipFile(archive) as download:
         entries = [n for n in download.namelist() if n.endswith((".java", ".xml"))]
-        if len(entries) != len(EXPECTED) or {Path(n).name for n in entries} != EXPECTED:
+        names = {Path(n).name for n in entries}
+        if len(entries) != len(names) or names not in (EXPECTED, EXPECTED | DETAIL):
             raise ValueError(f"{archive} 后端文件与汽车样例不符")
         for entry in entries:
             if SAMPLE not in entry or ".." in Path(entry).parts:
                 raise ValueError(f"非预期的样例路径 {entry}")
             if entry.endswith(".xml"):
-                target = classes / "org/opsli/modulars/gentest/carinfo/mapper/xml/TestCarMapper.xml"
-                target.parent.mkdir(parents=True)
+                target = classes / "org/opsli/modulars/gentest/carinfo/mapper/xml" / Path(entry).name
+                target.parent.mkdir(parents=True, exist_ok=True)
             else:
                 target = sources / Path(entry).name
             target.write_bytes(download.read(entry))
