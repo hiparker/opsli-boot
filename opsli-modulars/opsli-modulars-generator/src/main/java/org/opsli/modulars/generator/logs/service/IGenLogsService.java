@@ -18,6 +18,7 @@ package org.opsli.modulars.generator.logs.service;
 import org.opsli.core.base.service.interfaces.CrudServiceInterface;
 import org.opsli.modulars.generator.logs.entity.GenLogs;
 import org.opsli.modulars.generator.logs.wrapper.GenLogsModel;
+import org.opsli.plugins.generator.strategy.create.CodePreview;
 
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -48,6 +49,11 @@ public interface IGenLogsService extends CrudServiceInterface<GenLogs, GenLogsMo
      * @return Model
      */
     GenLogsModel getByTableId(String tableId);
+
+    CodePreview preview(GenLogsModel model);
+
+    void createReviewed(GenLogsModel model, String stamp, String fingerprint, String selected,
+                        HttpServletResponse response);
 
     /**
      * 代码生成

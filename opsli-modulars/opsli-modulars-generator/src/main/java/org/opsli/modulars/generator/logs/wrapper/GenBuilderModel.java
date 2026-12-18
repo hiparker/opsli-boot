@@ -57,4 +57,6 @@ public class GenBuilderModel extends ApiWrapper {
     /** 代码模型 */
     private GenTableAndColumnModel model;
 
+    private GenBuilderModel child;
+    private String foreignKey;
 }

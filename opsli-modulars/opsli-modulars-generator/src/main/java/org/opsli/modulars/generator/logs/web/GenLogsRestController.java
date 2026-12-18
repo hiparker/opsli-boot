@@ -16,11 +16,14 @@
 package org.opsli.modulars.generator.logs.web;
 
 import io.swagger.v3.oas.annotations.Operation;
+import org.opsli.modulars.generator.logs.service.GenerationHistory;
+import org.opsli.plugins.generator.strategy.create.CodeBuilder;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.GetMapping;
+import java.util.List;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.beanutils.BeanUtils;
 import org.opsli.api.base.result.ResultWrapper;
 import org.opsli.common.annotation.ApiRestController;
 import org.opsli.core.base.controller.BaseRestController;
@@ -31,6 +34,7 @@ import org.opsli.modulars.generator.logs.api.GenLogsApi;
 import org.opsli.modulars.generator.logs.entity.GenLogs;
 import org.opsli.modulars.generator.logs.service.IGenLogsService;
 import org.opsli.modulars.generator.logs.wrapper.GenLogsModel;
+import org.opsli.plugins.generator.strategy.create.CodePreview;
 import org.opsli.plugins.generator.utils.GeneratorHandleUtil;
 import org.springframework.security.access.prepost.PreAuthorize;
 
@@ -42,10 +46,34 @@ import org.springframework.security.access.prepost.PreAuthorize;
  * @date 2020-09-16 17:34
  */
 @Tag(name = GenLogsApi.TITLE)
-@Slf4j
 @ApiRestController("/{ver}/generator/logs")
 public class GenLogsRestController extends BaseRestController<GenLogs, GenLogsModel, IGenLogsService>
         implements GenLogsApi {
+
+    @Autowired
+    private GenerationHistory history;
+
+    @GetMapping("/history")
+    @PreAuthorize("hasAuthority('dev_generator_create')")
+    public ResultWrapper<List<GenerationHistory.Entry>> history(String tableId, Long before) {
+        GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
+        return ResultWrapper.getSuccessResultWrapper(history.list(tableId, before));
+    }
+
+    @GetMapping("/revision")
+    @PreAuthorize("hasAuthority('dev_generator_create')")
+    public ResultWrapper<GenerationHistory.Snapshot> revision(String tableId, long id) {
+        GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
+        return ResultWrapper.getSuccessResultWrapper(history.read(tableId, id));
+    }
+
+    @GetMapping("/downloadRevision")
+    @PreAuthorize("hasAuthority('dev_generator_create')")
+    public void downloadRevision(String tableId, long id, HttpServletResponse response) {
+        GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
+        var snapshot = history.read(tableId, id);
+        CodeBuilder.INSTANCE.download(snapshot.stamp(), snapshot.files(), response);
+    }
 
     @Operation(summary = "获得当前表生成记录")
     @PreAuthorize("hasAuthority('dev_generator_select')")
@@ -58,6 +86,34 @@ public class GenLogsRestController extends BaseRestController<GenLogs, GenLogsMo
         return ResultWrapper.getSuccessResultWrapper(byTableId);
     }
 
+    @Operation(summary = "预览生成文件")
+    @PreAuthorize("hasAuthority('dev_generator_create')")
+    @Override
+    public ResultWrapper<CodePreview> preview(HttpServletRequest request) {
+        GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
+        return ResultWrapper.getSuccessResultWrapper(IService.preview(parameters(request)));
+    }
+
+    // ApiWrapper 的链式 setter 不符合 JavaBeans 写方法约定，显式绑定以保留 id 和版本 0。
+    static GenLogsModel parameters(HttpServletRequest request) {
+        GenLogsModel model = new GenLogsModel();
+        model.setId(request.getParameter("id"));
+        String version = request.getParameter("version");
+        if (version != null && !version.isBlank()) model.setVersion(Integer.valueOf(version));
+        model.setTableId(request.getParameter("tableId"));
+        model.setTableType(request.getParameter("tableType"));
+        model.setTemplateId(request.getParameter("templateId"));
+        model.setPackageName(request.getParameter("packageName"));
+        model.setModuleName(request.getParameter("moduleName"));
+        model.setSubModuleName(request.getParameter("subModuleName"));
+        model.setCodeTitle(request.getParameter("codeTitle"));
+        model.setCodeTitleBrief(request.getParameter("codeTitleBrief"));
+        model.setAuthorName(request.getParameter("authorName"));
+        model.setChildTableId(request.getParameter("childTableId"));
+        model.setForeignKey(request.getParameter("foreignKey"));
+        return model;
+    }
+
     /**
      * 代码生成 修改
      */
@@ -67,20 +123,17 @@ public class GenLogsRestController extends BaseRestController<GenLogs, GenLogsMo
             module = ModuleEnum.MODULE_GENERATOR, operationType = OperationTypeEnum.INSERT, db = true)
     @Override
     public void create(HttpServletRequest request, HttpServletResponse response) {
-        // request 对象属性
-        GenLogsModel model = new GenLogsModel();
-        try {
-            BeanUtils.populate(model, request.getParameterMap());
-        }catch (Exception e){
-            log.error(e.getMessage(), e);
-        }
-
-        // 判断代码生成器 是否启用
         GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
-
-        // 调用生成方法
-        IService.create(model, response);
-
+        GenLogsModel model = parameters(request);
+        String stamp = request.getParameter("stamp");
+        String fingerprint = request.getParameter("fingerprint");
+        String selected = request.getParameter("selected");
+        if (stamp == null && fingerprint == null && selected == null) {
+            // 兼容未提供预览参数的 Vue 2 客户端
+            IService.create(model, response);
+        } else {
+            IService.createReviewed(model, stamp, fingerprint, selected, response);
+        }
     }
 
     /**

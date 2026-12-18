@@ -12,6 +12,20 @@ final class ReactTemplate {
     private ReactTemplate() {}
 
     static void bind(Kv kv, GenBuilderModel data) {
+        var resource = resource(kv, data, false);
+        if (data.getChild() != null) {
+            var child = resource(Kv.create(), data.getChild(), true);
+            child.put("excel", false);
+            child.put("single", true);
+            String field = data.getChild().getModel().getColumnList().stream()
+                    .filter(c -> data.getForeignKey().equals(c.getFieldName())).findFirst().orElseThrow().getFieldHumpName();
+            child.put("ownerField", field);
+            resource.put("detail", child);
+        }
+        kv.set("reactResource", JSONUtil.toJsonStr(resource));
+    }
+
+    private static Map<String, Object> resource(Kv kv, GenBuilderModel data, boolean detail) {
         String module = data.getModuleName();
         String sub = Objects.toString(data.getSubModuleName(), "");
         if (module == null || !module.matches("[A-Za-z]\\w*") ||
@@ -58,7 +72,7 @@ final class ReactTemplate {
                         validators.contains("MOBILE") ? "mobile" : ts.equals("number") ? "number" : "text";
             };
             field.put("kind", kind);
-            if (visible && col.getQueryType() != null && !col.getQueryType().isBlank()) {
+            if (!detail && visible && col.getQueryType() != null && !col.getQueryType().isBlank()) {
                 field.put("filter", col.getQueryType());
             }
             fields.add(field);
@@ -72,6 +86,6 @@ final class ReactTemplate {
         resource.put("excel", true);
         resource.put("fields", fields);
         resource.put("columns", columns);
-        kv.set("reactResource", JSONUtil.toJsonStr(resource));
+        return resource;
     }
 }

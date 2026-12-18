@@ -17,13 +17,12 @@ package org.opsli.plugins.generator.strategy.create;
 
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.convert.Convert;
-import cn.hutool.core.date.DateUtil;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import cn.hutool.core.io.FileUtil;
 import cn.hutool.core.io.IoUtil;
-import cn.hutool.core.map.MapUtil;
 import cn.hutool.core.util.StrUtil;
 import com.google.common.collect.Lists;
-import com.google.common.collect.Maps;
 import com.jfinal.kit.Kv;
 import lombok.extern.slf4j.Slf4j;
 import org.opsli.api.ApiFlag;
@@ -67,7 +66,7 @@ public enum CodeBuilder {
     /** 文件夹点前缀 */
     private static final String POINT_PREFIX = ".";
     /** 基础路径前缀 */
-    public static final String BASE_PATH = "/代码生成-";
+    public static final String BASE_PATH = "代码生成-";
 
     /** 排除字段 */
     private static final List<String> EXCLUDE_FIELDS;
@@ -79,58 +78,53 @@ public enum CodeBuilder {
         API_PATH = ApiFlag.class.getPackage().getName();
     }
 
-    /**
-     * 构建
-     */
-    public void build(GenBuilderModel builderModel, HttpServletResponse response){
-        if(builderModel == null){
-            return;
+    /** 兼容调用生成器的现有 Java 代码，直接下载全部文件。 */
+    public void build(GenBuilderModel builderModel, HttpServletResponse response) {
+        if (builderModel == null) return;
+        var result = render(builderModel, null);
+        download(result.stamp(), result.files(), response);
+    }
+
+    public CodePreview render(GenBuilderModel model, String stamp) {
+        LocalDateTime time = CodePreview.renderTime(stamp);
+        if (model.getChild() != null) {
+            RelationTemplate.validate(model);
+            GeneratorHandleUtil.handleData(model.getChild(), EXCLUDE_FIELDS);
         }
-
-        String dateStr = DateUtil.format(DateUtil.date(), "yyyyMMddHHmmss");
-
-        // 处理表数据
-        GenBuilderModel genBuilderModel = GeneratorHandleUtil.handleData(builderModel, EXCLUDE_FIELDS);
-        if(genBuilderModel == null){
-            return;
-        }
-
-
-        ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
-        List<GenTemplateDetailModel> templates =
-                GenTemplateUtil.getTemplateDetailList(genBuilderModel.getTemplateId());
+        GenBuilderModel builder = GeneratorHandleUtil.handleData(model, EXCLUDE_FIELDS);
+        List<GenTemplateDetailModel> templates = GenTemplateUtil.getTemplateDetailList(builder.getTemplateId());
         if (templates == null || templates.isEmpty()) {
             throw new IllegalArgumentException("未找到代码模板");
         }
-        List<Map<String, String>> files = Lists.newArrayListWithCapacity(templates.size());
-        for (GenTemplateDetailModel template : templates) {
-            files.add(createCode(genBuilderModel, template, dateStr));
+        var sources = new java.util.ArrayList<CodePreview.Source>();
+        templates.forEach(template -> sources.add(createCode(builder, template, time)));
+        if (builder.getChild() != null) {
+            var children = templates.stream().filter(t -> "0".equals(t.getType()))
+                    .map(t -> createCode(builder.getChild(), t, time)).toList();
+            RelationTemplate.combine(builder, sources, children);
         }
-        // 完成渲染和压缩之后才写入附件头，保留异常响应
-        ZipUtils.toZip(files, byteArrayOutputStream);
-        IoUtil.write(getOutputStream(response, dateStr), true, byteArrayOutputStream.toByteArray());
+        return CodePreview.from(time.format(CodePreview.FORMAT), sources);
     }
 
-    /**
-     * 生成MapperXML
-     * @param builderModel Build 模型
-     * @param templateModel 模板模型
-     * @param dataStr 数据字符串
-     * @return Map
-     */
-    private Map<String,String> createCode(final GenBuilderModel builderModel,
-                                          final GenTemplateDetailModel templateModel, final String dataStr){
-        if(builderModel == null){
-            return MapUtil.empty();
+    public void download(String stamp, List<CodePreview.Source> sources, HttpServletResponse response) {
+        List<Map<String, String>> files = Lists.newArrayListWithCapacity(sources.size());
+        for (var source : sources) {
+            files.add(Map.of(ZipUtils.FILE_PATH, BASE_PATH + stamp + "/",
+                    ZipUtils.FILE_NAME, source.path(), ZipUtils.FILE_DATA, source.content()));
         }
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        ZipUtils.toZip(files, bytes);
+        IoUtil.write(getOutputStream(response, stamp), true, bytes.toByteArray());
+    }
 
-
+    private CodePreview.Source createCode(GenBuilderModel builderModel, GenTemplateDetailModel templateModel,
+                                           LocalDateTime time) {
         // 获得分类名称
         CodeType codeType = CodeType.getCodeType(templateModel.getType());
         String typeName = codeType.getDesc();
 
         // 基础路径
-        String basePath = CodeBuilder.BASE_PATH + dataStr + FOLDER_PREFIX + typeName;
+        String basePath = typeName;
         // Path路径
         String path = templateModel.getPath();
         if(StrUtil.isNotEmpty(path)){
@@ -138,10 +132,12 @@ public enum CodeBuilder {
             path = handleReplace(path, builderModel);
             // 处理路径 前后加 [/]
             path = this.handlePath(path);
+        } else {
+            path = FOLDER_PREFIX;
         }
 
         // 代码
-        Kv kv = this.createKv(builderModel);
+        Kv kv = this.createKv(builderModel, time);
         String content = templateModel.getFileContent();
         if (content.contains("#(reactResource)") || content.contains("#(reactModel)")) {
             ReactTemplate.bind(kv, builderModel);
@@ -166,12 +162,7 @@ public enum CodeBuilder {
             fileName = handleReplace(templateModel.getFileName(), builderModel);
         }
 
-        Map<String,String> entityMap = Maps.newHashMapWithExpectedSize(3);
-        entityMap.put(ZipUtils.FILE_PATH, basePath + path);
-        entityMap.put(ZipUtils.FILE_NAME, fileName);
-        entityMap.put(ZipUtils.FILE_DATA, codeStr);
-
-        return entityMap;
+        return new CodePreview.Source(basePath + path + fileName, codeStr);
     }
 
     /**
@@ -179,9 +170,9 @@ public enum CodeBuilder {
      * @param builderModel Build 模型
      * @return Kv
      */
-    private Kv createKv(GenBuilderModel builderModel){
+    private Kv createKv(GenBuilderModel builderModel, LocalDateTime time){
         return Kv.by("data", builderModel)
-                .set("currTime", DateUtil.now())
+                .set("currTime", time.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")))
                 .set("apiPath", API_PATH);
     }
 

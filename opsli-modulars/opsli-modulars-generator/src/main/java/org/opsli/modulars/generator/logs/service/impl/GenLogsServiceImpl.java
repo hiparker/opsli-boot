@@ -22,6 +22,8 @@ import org.opsli.api.base.result.ResultWrapper;
 import org.opsli.api.web.system.menu.MenuApi;
 import org.opsli.api.wrapper.system.menu.MenuFullModel;
 import org.opsli.common.utils.WrapperUtil;
+import org.opsli.common.exception.ServiceException;
+import org.opsli.core.msg.CoreMsg;
 import org.opsli.core.base.service.impl.CrudServiceImpl;
 import org.opsli.plugins.generator.exception.GeneratorException;
 import org.opsli.plugins.generator.msg.GeneratorMsg;
@@ -35,8 +37,11 @@ import org.opsli.modulars.generator.importable.mapper.MySQLDatabaseTableMapper;
 import org.opsli.modulars.generator.logs.entity.GenLogs;
 import org.opsli.modulars.generator.logs.mapper.GenLogsMapper;
 import org.opsli.modulars.generator.logs.service.IGenLogsService;
+import org.opsli.modulars.generator.logs.service.GenerationHistory;
 import org.opsli.modulars.generator.logs.wrapper.GenBuilderModel;
 import org.opsli.modulars.generator.logs.wrapper.GenLogsModel;
+import org.opsli.plugins.generator.strategy.create.CodePreview;
+import org.opsli.modulars.generator.table.entity.GenTable;
 import org.opsli.modulars.generator.table.service.IGenTableService;
 import org.opsli.modulars.generator.table.wrapper.GenTableAndColumnModel;
 import org.opsli.modulars.generator.table.wrapper.GenTableModel;
@@ -70,6 +75,8 @@ public class GenLogsServiceImpl extends CrudServiceImpl<GenLogsMapper, GenLogs, 
     private MenuApi menuApi;
     @Autowired
     private MySQLDatabaseTableMapper databaseMapper;
+    @Autowired
+    private GenerationHistory history;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -100,7 +107,7 @@ public class GenLogsServiceImpl extends CrudServiceImpl<GenLogsMapper, GenLogs, 
         QueryBuilder<GenLogs> queryBuilder =
                 new GenQueryBuilder<>();
         QueryWrapper<GenLogs> wrapper = queryBuilder.build();
-        wrapper.eq("table_id", tableId);
+        wrapper.eq("table_id", tableId).orderByDesc("update_time", "id");
 
         GenLogsModel model = null;
         Page<GenLogs, GenLogsModel> page = new Page<>(1,1);
@@ -113,9 +120,7 @@ public class GenLogsServiceImpl extends CrudServiceImpl<GenLogsMapper, GenLogs, 
         return model;
     }
 
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void create(GenLogsModel model, HttpServletResponse response) {
+    private void normalize(GenLogsModel model) {
         if(model == null){
             // 生成失败，数据为空
             throw new GeneratorException(GeneratorMsg.EXCEPTION_CREATE_NULL);
@@ -128,45 +133,107 @@ public class GenLogsServiceImpl extends CrudServiceImpl<GenLogsMapper, GenLogs, 
                 ?null:model.getModuleName().toLowerCase());
         model.setSubModuleName(null==model.getSubModuleName()
                 ?null:model.getSubModuleName().toLowerCase());
+    }
 
+    @Override
+    @Transactional(readOnly = true)
+    public CodePreview preview(GenLogsModel model) {
+        normalize(model);
+        return CodeBuilder.INSTANCE.render(prepare(model), null);
+    }
 
-        GenLogsModel saveModel = this.save(model);
-        if(saveModel != null){
-            GenTableModel genTableModel = iGenTableService.get(saveModel.getTableId());
-            if(genTableModel == null){
-                // 生成失败，暂无表数据
-                throw new GeneratorException(GeneratorMsg.EXCEPTION_CREATE_TABLE_NULL);
-            }
-
-            GenTableAndColumnModel currTableModel = WrapperUtil.transformInstance(
-                    genTableModel, GenTableAndColumnModel.class
-            );
-            List<GenTableColumnModel> columnModelList = iGenTableColumnService.
-                    getByTableId(currTableModel.getId());
-            if(columnModelList == null || columnModelList.isEmpty()){
-                // 生成失败，暂无表字段
-                throw new GeneratorException(GeneratorMsg.EXCEPTION_CREATE_FIELD_NULL);
-            }
-
-
-            // 仅排除隐藏且由数据库维护的时间戳，避免生成客户端无法填写的必填字段。
-            if ("mysql".equalsIgnoreCase(currTableModel.getJdbcType())) {
-                var timestamps = databaseMapper.findManagedTimestamps(currTableModel.getTableName());
-                columnModelList.removeIf(field -> managedTimestamp(field, timestamps));
-            }
-            // 赋值表字段
-            currTableModel.setColumnList(columnModelList);
-
-            // 生成代码
-            GenBuilderModel builderModel = WrapperUtil.transformInstance(
-                    saveModel, GenBuilderModel.class
-            );
-            builderModel.setModel(currTableModel);
-
-            // 生成代码
-            CodeBuilder.INSTANCE.build(builderModel, response);
-
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void createReviewed(GenLogsModel model, String stamp, String fingerprint, String selected,
+                               HttpServletResponse response) {
+        normalize(model);
+        if (StringUtils.isBlank(stamp) || StringUtils.isBlank(fingerprint)) {
+            throw new GeneratorException(GeneratorMsg.EXCEPTION_CREATE_STALE);
         }
+        checkTarget(model);
+        var preview = CodeBuilder.INSTANCE.render(prepare(model), stamp);
+        var files = preview.select(fingerprint, selected);
+        if (save(model) == null) throw new GeneratorException(GeneratorMsg.EXCEPTION_CREATE_NULL);
+        history.append(model, preview.stamp(), files);
+        CodeBuilder.INSTANCE.download(preview.stamp(), files, response);
+    }
+
+    private void checkTarget(GenLogsModel model) {
+        // 首次生成尚无日志行可锁，先锁定所属表的元数据，再检查是否已被其他请求创建。
+        if (StringUtils.isBlank(model.getId())) {
+            var rows = iGenTableService.findList(new QueryWrapper<GenTable>()
+                    .select("id").eq("id", model.getTableId()).last("FOR UPDATE"));
+            if (CollUtil.isEmpty(rows)) throw new GeneratorException(GeneratorMsg.EXCEPTION_CREATE_TABLE_NULL);
+        }
+        GenLogsModel last = getByTableId(model.getTableId());
+        if (last == null ? StringUtils.isNotBlank(model.getId()) : !last.getId().equals(model.getId())) {
+            throw new ServiceException(CoreMsg.SQL_EXCEPTION_UPDATE_CONFLICT);
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void create(GenLogsModel model, HttpServletResponse response) {
+        normalize(model);
+        checkTarget(model);
+        if (StringUtils.isNotBlank(model.getChildTableId()) || StringUtils.isNotBlank(model.getForeignKey()))
+            throw new GeneratorException(GeneratorMsg.EXCEPTION_CREATE_STALE);
+        GenLogsModel saved = save(model);
+        if (saved != null) {
+            var preview = CodeBuilder.INSTANCE.render(prepare(saved), null);
+            history.append(saved, preview.stamp(), preview.files());
+            CodeBuilder.INSTANCE.download(preview.stamp(), preview.files(), response);
+        }
+    }
+
+    private GenBuilderModel prepare(GenLogsModel saveModel) {
+        var parent = prepareTable(saveModel, saveModel.getTableId());
+        if (StringUtils.isNotBlank(saveModel.getChildTableId()) || StringUtils.isNotBlank(saveModel.getForeignKey())) {
+            if (StringUtils.isAnyBlank(saveModel.getChildTableId(), saveModel.getForeignKey())
+                    || saveModel.getTableId().equals(saveModel.getChildTableId()))
+                throw new ServiceException(50149, "请选择不同的子表和有效的关联字段");
+            var child = prepareTable(saveModel, saveModel.getChildTableId());
+            child.setTableId(saveModel.getChildTableId());
+            child.setCodeTitle(saveModel.getCodeTitle() + "明细");
+            child.setChild(null);
+            parent.setChild(child);
+            parent.setForeignKey(saveModel.getForeignKey());
+        }
+        return parent;
+    }
+
+    private GenBuilderModel prepareTable(GenLogsModel saveModel, String tableId) {
+        GenTableModel genTableModel = iGenTableService.get(tableId);
+        if(genTableModel == null){
+            // 生成失败，暂无表数据
+            throw new GeneratorException(GeneratorMsg.EXCEPTION_CREATE_TABLE_NULL);
+        }
+
+        GenTableAndColumnModel currTableModel = WrapperUtil.transformInstance(
+                genTableModel, GenTableAndColumnModel.class
+        );
+        List<GenTableColumnModel> columnModelList = iGenTableColumnService.
+                getByTableId(currTableModel.getId());
+        if(columnModelList == null || columnModelList.isEmpty()){
+            // 生成失败，暂无表字段
+            throw new GeneratorException(GeneratorMsg.EXCEPTION_CREATE_FIELD_NULL);
+        }
+
+
+        // 仅排除隐藏且由数据库维护的时间戳，避免生成客户端无法填写的必填字段。
+        if ("mysql".equalsIgnoreCase(currTableModel.getJdbcType())) {
+            var timestamps = databaseMapper.findManagedTimestamps(currTableModel.getTableName());
+            columnModelList.removeIf(field -> managedTimestamp(field, timestamps));
+        }
+        // 赋值表字段
+        currTableModel.setColumnList(columnModelList);
+
+        // 生成代码
+        GenBuilderModel builderModel = WrapperUtil.transformInstance(
+                saveModel, GenBuilderModel.class
+        );
+        builderModel.setModel(currTableModel);
+        return builderModel;
     }
 
     static boolean managedTimestamp(GenTableColumnModel field, List<String> names) {

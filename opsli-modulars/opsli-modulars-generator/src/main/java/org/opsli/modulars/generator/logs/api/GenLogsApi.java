@@ -17,6 +17,7 @@ package org.opsli.modulars.generator.logs.api;
 
 import org.opsli.api.base.result.ResultWrapper;
 import org.opsli.modulars.generator.logs.wrapper.GenLogsModel;
+import org.opsli.plugins.generator.strategy.create.CodePreview;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 
@@ -49,6 +50,9 @@ public interface GenLogsApi {
      */
     @GetMapping("/getByTableId")
     ResultWrapper<GenLogsModel> getByTableId(String tableId);
+
+    @PostMapping("/preview")
+    ResultWrapper<CodePreview> preview(HttpServletRequest request);
 
     /**
      * 代码生成 修改

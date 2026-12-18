@@ -99,4 +99,8 @@ public class GenLogsModel extends ApiWrapper {
     @ValidatorLenMax(19)
     private String templateId;
 
+    @ExcelIgnore
+    private String childTableId;
+    @ExcelIgnore
+    private String foreignKey;
 }

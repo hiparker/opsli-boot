@@ -52,6 +52,9 @@ public enum GeneratorMsg implements BaseMsg {
     /**
      * 生成
      */
+    EXCEPTION_CREATE_STALE(50145,"代码预览已过期或内容已变更，请返回上一步重新预览"),
+    EXCEPTION_CREATE_SELECTION(50146,"请选择有效的生成文件"),
+    EXCEPTION_CREATE_PATH(50147,"生成路径无效或重复，请检查模板文件"),
     EXCEPTION_CREATE_NULL(50140,"生成失败，数据为空"),
     EXCEPTION_CREATE_TABLE_NULL(50141,"生成失败，暂无表数据"),
     EXCEPTION_CREATE_FIELD_NULL(50142,"生成失败，暂无表字段"),
