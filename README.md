@@ -1,4 +1,4 @@
-# OPSLI 快速开发平台 (v3.1.3)
+# OPSLI 快速开发平台 (v3.1.4)
 <div align="center">
  <img width="500" src="https://gitee.com/hiparker/opsli-ui/raw/master/repository-images/logo.png"/>
  <br/> <br/>
@@ -10,7 +10,7 @@
 
 > OPSLI 是一款低代码快速开发平台，零代码开发，致力于做更简洁的后台管理系统！
 
-> **OPSLI v3.1.3** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
+> **OPSLI v3.1.4** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
 
 ## 地址
 
@@ -23,7 +23,7 @@
 
 ## 技术选型
 
-### 前端（`opsli-ui` v3.1.3）
+### 前端（`opsli-ui` v3.1.4）
 
 - **React 18.3 + TypeScript 5.9 + Vite 8** 双前端工作台：
   - `opsli-arco`（Arco Design 2）
@@ -57,6 +57,12 @@
 默认运行单元测试和本地集成测试，使用内存数据库，无需连接业务库。仅在独立压测环境中执行 `./mvnw -pl opsli-modulars/opsli-modulars-system -am -Dtest=LimiterLoadIT -Dsurefire.failIfNoSpecifiedTests=false test`，该命令会向本机 8080 端口发出 1000 次请求
 
 MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注册一次。编辑数据时请回传查询得到的 `version`，若收到业务码 `10107`，请刷新数据并核对修改，避免直接重试。旧客户端不传 `version` 仍可更新，这类写入无法检测并发修改
+
+### v3.1.4 结构检测历史、SQL 导出和批量同步
+
+- 支持从生成方案检测结构、筛选异常及导出完整报告，按租户、账号和表保存快照，支持跨页对比
+- 单表和批量同步预览支持导出 MySQL 增量脚本。批量同步先复核整批指纹，再逐表复核和执行，失败即停止，已提交的 DDL 无法整批回滚
+- 从 3.1.3 升级前请备份并暂停生成与同步，执行 [generator/3.1.4.sql](db-file/2.2-springboot3/generator/3.1.4.sql)，升级全部后端实例后再更新前端，最后恢复操作
 
 ### v3.1.3 跨页选表、生成方案、批量检测和增量生成
 
@@ -176,7 +182,19 @@ MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注�
 
 **代码生成**：采用自研的代码生成器 + JFinal Enjoy 模板引擎，内置 `ReactArcoDesign` / `ReactAntDesign` 与经典模板，在线可视化生成并导出前后端代码，支持在线编辑自定义代码模板
 
-生成预览与按文件下载共用 `dev_generator_create` 权限。按需依次执行 [生成历史升级脚本](db-file/2.2-springboot3/generator/3.1.1.sql)、[个人预设升级脚本](db-file/2.2-springboot3/generator/3.1.2.sql) 和 [生成方案与增量摘要升级脚本](db-file/2.2-springboot3/generator/3.1.3.sql)，再升级全部后端，最后更新两套 React 前端。Vue 2 仍可按原接口直接下载全量 ZIP
+**结构检测历史与批量同步（v3.1.4）**
+
+从 3.1.3 升级前备份并暂停生成与同步，执行 [检测历史增量脚本](db-file/2.2-springboot3/generator/3.1.4.sql)，升级全部后端实例后再更新两套 React 应用，最后恢复操作。脚本仅新增 `gen_inspection_history`，可重复执行。历史按租户、账号和表隔离，保存字段定义和差异，不含业务数据，不自动清理，请按容量和保密要求制定留存策略
+
+下列接口均位于 `/api/v1/generator/table/`
+
+- `POST inspectBatch` 传 `ids` 与 `archive: true`，逐表保存 1 至 10 张表的成功检测结果，演示受限账号只检测。原有 `GET inspect` 和未请求归档的批量检测保持只读。查询及归档均需 `dev_generator_select`
+- `GET inspectionHistory` 传 `tableId`，按 ID 降序取 11 条，展示 10 条，下一页传第 10 条 ID 为 `before`。`GET inspectionSnapshot` 传 `tableId` 和记录 `id`，返回检测结果及全部字段
+- `POST syncBatchPreview` 传 `tables` 数组，每项含 `id`、`tableName`。预览和 `POST syncBatch` 均需查询和同步权限，限 2 至 10 张不同的表。提交时每项还需预览返回的 `fingerprint`，服务端先校验整批，逐表再次校验并执行，仅允许建表、追加可空列或更新同步状态
+- `POST syncScript` 需 `dev_generator_sync`，同样传入表和指纹，支持 1 至 10 张表。服务端重新计算 SQL，返回 UTF-8 脚本文本，不执行、不更新状态。导出后离线执行不再自动复核指纹，请核对目标库并备份
+- MySQL DDL 会隐式提交。批量执行途中失败会中止，需逐表检查 `success`、`failed`、`skipped`，不能仅凭外层响应判断成功。同步状态更新失败时 DDL 可能已提交，请重新检测并核对实际状态
+
+生成预览与按文件下载共用 `dev_generator_create` 权限。按需依次执行 [生成历史升级脚本](db-file/2.2-springboot3/generator/3.1.1.sql)、[个人预设升级脚本](db-file/2.2-springboot3/generator/3.1.2.sql)、[生成方案与增量摘要升级脚本](db-file/2.2-springboot3/generator/3.1.3.sql) 和 [检测历史升级脚本](db-file/2.2-springboot3/generator/3.1.4.sql)，再升级全部后端，最后更新两套 React 前端。Vue 2 仍可按原接口直接下载全量 ZIP
 
 - `POST /api/v1/generator/logs/preview` 使用与生成相同的表单参数，返回按路径排序的 `files`、预览时间 `stamp` 与内容指纹 `fingerprint`，不保存生成记录
 - `GET /api/v1/generator/logs/create` 在原参数上附加 `stamp`、`fingerprint` 与逗号分隔的 `selected` 文件下标（从 0 开始）。服务端重新渲染，核对全部文件路径和内容后仅打包所选文件。超过 30 分钟或内容变化返回 `50145`，生成记录冲突返回 `10107`。更新时请回传查询所得的 `id` 和 `version`，包括初始版本 0
