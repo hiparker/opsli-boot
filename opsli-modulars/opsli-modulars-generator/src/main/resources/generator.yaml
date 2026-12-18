@@ -7,6 +7,9 @@ opsli:
     - gen_logs
     - gen_code_history
     - gen_inspection_history
+    - gen_ai_provider
+    - gen_ai_setting
+    - gen_ai_call
     - gen_code_preset
     - gen_code_plan
     - gen_code_file

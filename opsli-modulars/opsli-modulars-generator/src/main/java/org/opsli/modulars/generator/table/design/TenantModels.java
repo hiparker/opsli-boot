@@ -1,0 +1,299 @@
+package org.opsli.modulars.generator.table.design;
+
+import org.opsli.common.exception.ServiceException;
+import org.opsli.core.msg.CoreMsg;
+import org.opsli.core.utils.UserUtil;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.net.URI;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.concurrent.Semaphore;
+
+import static org.opsli.modulars.generator.table.design.TableDraft.invalid;
+
+@Service
+public class TenantModels {
+    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+    private static final String CONFIG = "SELECT model_name,enabled,timeout_seconds,daily_limit,version FROM gen_ai_setting WHERE tenant_id=?";
+    private static final String PERIOD = " FROM gen_ai_call WHERE tenant_id=? AND started_at>=? AND started_at<? ";
+    private final LocalDesignModel client;
+    private final ModelCredentials credentials;
+    private final JdbcTemplate db;
+    private final TransactionTemplate transaction;
+    private final Semaphore slots = new Semaphore(2);
+
+    public TenantModels(LocalDesignModel client, JdbcTemplate db, ModelCredentials credentials) {
+        this.credentials = credentials;
+        this.client = client;
+        this.db = db;
+        transaction = new TransactionTemplate(new DataSourceTransactionManager(Objects.requireNonNull(db.getDataSource())));
+    }
+
+    private record Actor(String tenant, String user) {
+        static Actor current() {
+            var source = UserUtil.getUserBySource();
+            String tenant = source.getSwitchTenantId();
+            if (tenant == null || tenant.isBlank()) tenant = source.getTenantId();
+            if (tenant == null || tenant.isBlank() || source.getId() == null || source.getId().isBlank())
+                throw invalid("无法确认当前租户或用户");
+            return new Actor(tenant, source.getId());
+        }
+    }
+
+    public record Setting(String model, boolean enabled, int timeoutSeconds, int dailyLimit, int version) {}
+    public record Configuration(Setting setting, List<String> models, boolean configured, long usedToday,
+                                boolean customReady, String endpoint, boolean keyConfigured, boolean permitted) {}
+    public record Capabilities(boolean localModel, boolean remoteModel, String host, String model, int version) {}
+    private record Provider(String endpoint, String sealed) {
+        @Override public String toString() { return "[provider]"; }
+    }
+    public record TestResult(String model, long elapsedMs, Long tokens) {}
+    public record Summary(long calls, long success, long failed, long tests, Long tokens, long reported) {}
+    public record Call(String time, String operator, String model, String purpose, String outcome, Long elapsedMs,
+                       Long promptTokens, Long completionTokens, Long totalTokens) {}
+    public record History(Summary summary, List<Call> rows, int page) {}
+
+    private Setting defaults() {
+        String name = client.defaultModel();
+        return new Setting(name, !name.isEmpty(), 20, 100, 0);
+    }
+
+    private Setting read(String tenant, boolean lock) {
+        var rows = db.query(CONFIG + (lock ? " FOR UPDATE" : ""), (r, i) ->
+                new Setting(r.getString(1), r.getBoolean(2), r.getInt(3), r.getInt(4), r.getInt(5)), tenant);
+        return rows.isEmpty() ? defaults() : rows.getFirst();
+    }
+
+    private long used(String tenant, LocalDate day) {
+        return db.queryForObject("SELECT COUNT(*)" + PERIOD, Long.class,
+                tenant, day.atStartOfDay(), day.plusDays(1).atStartOfDay());
+    }
+
+    private Provider provider(String tenant) {
+        var rows = db.query("SELECT endpoint,sealed_key FROM gen_ai_provider WHERE tenant_id=?",
+                (r, i) -> new Provider(r.getString(1), r.getString(2)), tenant);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
+    public Configuration configuration() {
+        String tenant = Actor.current().tenant;
+        return transaction.execute(status -> {
+            Setting setting = read(tenant, false);
+            Provider provider = provider(tenant);
+            return new Configuration(setting, client.models(), client.configured(), used(tenant, LocalDate.now(ZONE)),
+                    credentials.ready(), provider == null ? "" : provider.endpoint, provider != null,
+                    provider != null && credentials.allowed(provider.endpoint));
+        });
+    }
+
+    Capabilities capabilities() {
+        String tenant = Actor.current().tenant;
+        return transaction.execute(status -> {
+            Setting setting = read(tenant, false);
+            Provider provider = provider(tenant);
+            boolean local = setting.enabled && provider == null && client.configured() && client.models().contains(setting.model);
+            boolean remote = setting.enabled && provider != null && credentials.allowed(provider.endpoint);
+            return new Capabilities(local, remote, remote ? URI.create(provider.endpoint).getAuthority() : "",
+                    remote ? setting.model : "", setting.version);
+        });
+    }
+
+    boolean available() {
+        return capabilities().localModel();
+    }
+
+    // 首次使用继承第一轮的服务器配置；唯一键保证多实例同时初始化只产生一行。
+    private void initialize(Actor actor) {
+        var setting = defaults();
+        try {
+            db.update("""
+                    INSERT INTO gen_ai_setting(tenant_id,model_name,enabled,timeout_seconds,daily_limit,version,updated_by)
+                    VALUES(?,?,?,?,?,0,?)
+                    """, actor.tenant, setting.model, setting.enabled, setting.timeoutSeconds, setting.dailyLimit, actor.user);
+        } catch (DuplicateKeyException alreadyInitialized) {
+            // 由后续带版本条件的更新或行锁读取现有配置
+        }
+    }
+
+    public static Setting parse(Map<?, ?> input) {
+        if (input.size() != 5 || !(input.get("model") instanceof String model)
+                || !(input.get("enabled") instanceof Boolean enabled)
+                || !(input.get("timeoutSeconds") instanceof Integer seconds)
+                || !(input.get("dailyLimit") instanceof Integer limit)
+                || !(input.get("version") instanceof Integer version) || version < 0)
+            throw invalid("请核对模型配置和版本");
+        return new Setting(model, enabled, seconds, limit, version);
+    }
+
+    public static int testVersion(Map<String, Object> input) {
+        if (input.size() != 1 || !(input.get("version") instanceof Integer version) || version < 0)
+            throw invalid("请提供已保存的配置版本");
+        return version;
+    }
+
+    public void save(Setting next) {
+        if (next == null || next.model == null || !client.models().contains(next.model)
+                || next.enabled && !client.configured()) throw invalid("请选择服务端允许的本机模型");
+        persist(next, null, null, false);
+    }
+
+    public void saveCustom(Map<?, ?> input) {
+        if (input.size() != 7 || !(input.get("endpoint") instanceof String url)
+                || !(input.get("apiKey") instanceof String secret))
+            throw invalid("请核对服务地址和 API Key");
+        var fields = new java.util.HashMap<>(input);
+        fields.remove("endpoint");
+        fields.remove("apiKey");
+        Setting next = parse(fields);
+        if (!next.model.matches("[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")) throw invalid("模型名称格式有误");
+        persist(next, credentials.endpoint(url.strip()), secret, false);
+    }
+
+    public void removeCustom(int version) {
+        var previous = read(Actor.current().tenant, false);
+        persist(new Setting(client.defaultModel(), false, previous.timeoutSeconds, previous.dailyLimit, version),
+                null, null, true);
+    }
+
+    private void persist(Setting next, String endpoint, String secret, boolean remove) {
+        if (next.timeoutSeconds < 1 || next.timeoutSeconds > 20 || next.dailyLimit < 1 || next.dailyLimit > 10000)
+            throw invalid("超时须为 1 至 20 秒，每日额度须为 1 至 10000 次");
+        var actor = Actor.current();
+        transaction.executeWithoutResult(status -> {
+            if (next.version == 0) initialize(actor);
+            if (db.update("""
+                    UPDATE gen_ai_setting SET model_name=?,enabled=?,timeout_seconds=?,daily_limit=?,updated_by=?,version=version+1
+                    WHERE tenant_id=? AND version=?
+                    """, next.model, next.enabled, next.timeoutSeconds, next.dailyLimit, actor.user, actor.tenant, next.version) != 1)
+                throw new ServiceException(CoreMsg.SQL_EXCEPTION_UPDATE_CONFLICT);
+            Provider previous = provider(actor.tenant);
+            if (remove) {
+                if (previous == null) throw invalid("当前租户没有自定义服务");
+                db.update("DELETE FROM gen_ai_provider WHERE tenant_id=?", actor.tenant);
+            } else if (endpoint == null) {
+                if (previous != null) throw invalid("请先移除自定义服务");
+            } else if (secret.isEmpty()) {
+                if (previous == null || !endpoint.equals(previous.endpoint))
+                    throw invalid("首次配置或更换服务地址时须输入 API Key");
+                if (next.enabled) credentials.open(actor.tenant, endpoint, previous.sealed);
+            } else {
+                String sealed = credentials.seal(actor.tenant, endpoint, secret);
+                if (previous == null)
+                    db.update("INSERT INTO gen_ai_provider(tenant_id,endpoint,sealed_key) VALUES(?,?,?)",
+                            actor.tenant, endpoint, sealed);
+                else
+                    db.update("UPDATE gen_ai_provider SET endpoint=?,sealed_key=? WHERE tenant_id=?",
+                            endpoint, sealed, actor.tenant);
+            }
+        });
+    }
+
+    public TableDraft generate(String description) {
+        return invoke(description, false, null).reply.draft();
+    }
+
+    TableDraft generateRemote(String description, int version) {
+        return invoke(description, false, version).reply.draft();
+    }
+
+    public TestResult test(int version) {
+        var result = invoke("虚构设备管理，包含设备名称、采购日期", true, version);
+        return new TestResult(result.model, result.elapsedMs, result.reply.usage().total());
+    }
+
+    private record Target(Setting setting, URI endpoint, String secret) {
+        @Override public String toString() { return "[target]"; }
+    }
+
+    private record Invocation(String model, long elapsedMs, LocalDesignModel.Reply reply) {}
+
+    private Invocation invoke(String description, boolean test, Integer version) {
+        var actor = Actor.current();
+        if (!client.configured() && !credentials.ready()) throw invalid("模型服务未配置");
+        if (!slots.tryAcquire()) throw invalid("模型繁忙，请稍后重试");
+        try {
+            String id = UUID.randomUUID().toString();
+            // 在锁外初始化，避免并发插入相同主键后锁升级。网络调用不持有数据库连接。
+            if (db.queryForObject("SELECT COUNT(*) FROM gen_ai_setting WHERE tenant_id=?", Integer.class, actor.tenant) == 0) {
+                if (version != null && version != 0)
+                    throw new ServiceException(CoreMsg.SQL_EXCEPTION_UPDATE_CONFLICT);
+                if (!client.configured() || client.defaultModel().isEmpty()) throw invalid("当前租户尚未选择本机模型");
+                initialize(actor);
+            }
+            Target target = transaction.execute(status -> {
+                var current = read(actor.tenant, true);
+                if (version != null && version != current.version)
+                    throw new ServiceException(CoreMsg.SQL_EXCEPTION_UPDATE_CONFLICT);
+                var provider = provider(actor.tenant);
+                if (!test && (version != null) != (provider != null))
+                    throw invalid("模型服务已变更，请重新打开助手确认发送目标");
+                if (!test && !current.enabled) throw invalid("当前租户未启用模型，请使用离线解析");
+                if (provider == null && (!client.configured() || !client.models().contains(current.model)))
+                    throw invalid("请先配置可用的本机模型");
+                Target destination = provider == null ? new Target(current, null, null)
+                        : new Target(current, URI.create(credentials.endpoint(provider.endpoint)),
+                                credentials.open(actor.tenant, provider.endpoint, provider.sealed));
+                var now = LocalDateTime.now(ZONE);
+                if (used(actor.tenant, now.toLocalDate()) >= current.dailyLimit)
+                    throw invalid("当前租户今日模型调用额度已用完，请使用离线解析");
+                db.update("""
+                        INSERT INTO gen_ai_call(id,tenant_id,user_id,model_name,purpose,outcome,started_at)
+                        VALUES(?,?,?,?,?,'PENDING',?)
+                        """, id, actor.tenant, actor.user, current.model, test ? "TEST" : "DESIGN", now);
+                return destination;
+            });
+            var setting = target.setting;
+            long start = System.nanoTime();
+            LocalDesignModel.Reply reply;
+            try {
+                reply = target.endpoint == null ? client.invoke(setting.model, setting.timeoutSeconds, description)
+                        : client.request(target.endpoint, target.secret, setting.model, setting.timeoutSeconds, description);
+            } catch (RuntimeException unexpected) {
+                reply = LocalDesignModel.Reply.failure(LocalDesignModel.Outcome.UNAVAILABLE);
+            }
+            long elapsed = (System.nanoTime() - start) / 1_000_000;
+            var usage = reply.usage();
+            if (db.update("""
+                    UPDATE gen_ai_call SET outcome=?,elapsed_ms=?,prompt_tokens=?,completion_tokens=?,total_tokens=?
+                    WHERE tenant_id=? AND id=?
+                    """, reply.outcome().name(), elapsed, usage.prompt(), usage.completion(), usage.total(), actor.tenant, id) != 1)
+                throw invalid("调用结果未能归档，请检查调用记录");
+            if (reply.outcome() != LocalDesignModel.Outcome.SUCCESS) throw invalid(reply.outcome().message);
+            return new Invocation(setting.model, elapsed, reply);
+        } finally {
+            slots.release();
+        }
+    }
+
+    public History history(int days, int page) {
+        if ((days != 1 && days != 7 && days != 30) || page < 1 || page > 100000) throw invalid("无效的统计周期或页码");
+        String tenant = Actor.current().tenant;
+        var until = LocalDate.now(ZONE).plusDays(1).atStartOfDay();
+        var from = until.minusDays(days);
+        var summary = db.queryForObject("""
+                SELECT COUNT(*),SUM(CASE WHEN outcome='SUCCESS' THEN 1 ELSE 0 END),
+                       SUM(CASE WHEN outcome NOT IN ('SUCCESS','PENDING') THEN 1 ELSE 0 END),
+                       SUM(CASE WHEN purpose='TEST' THEN 1 ELSE 0 END),SUM(total_tokens),COUNT(total_tokens)
+                """ + PERIOD, (r, i) -> new Summary(r.getLong(1), r.getLong(2), r.getLong(3),
+                        r.getLong(4), r.getObject(5) == null ? null : r.getLong(5), r.getLong(6)), tenant, from, until);
+        var rows = db.query("""
+                SELECT started_at,user_id,model_name,purpose,outcome,elapsed_ms,prompt_tokens,completion_tokens,total_tokens
+                """ + PERIOD + "ORDER BY started_at DESC,id DESC LIMIT 10 OFFSET ?", (r,i) ->
+                new Call(r.getTimestamp(1).toLocalDateTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")),
+                        r.getString(2),r.getString(3),r.getString(4),r.getString(5),r.getObject(6,Long.class),
+                        r.getObject(7,Long.class),r.getObject(8,Long.class),r.getObject(9,Long.class)),
+                tenant, from, until, (page-1)*10);
+        return new History(summary, rows, page);
+    }
+}
