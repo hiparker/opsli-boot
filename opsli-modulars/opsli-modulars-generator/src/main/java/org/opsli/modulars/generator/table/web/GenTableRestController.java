@@ -38,6 +38,9 @@ import org.opsli.modulars.generator.importable.ImportTableUtil;
 import org.opsli.modulars.generator.table.api.TableApi;
 import org.opsli.modulars.generator.table.entity.GenTable;
 import org.opsli.modulars.generator.table.service.IGenTableService;
+import org.opsli.modulars.generator.table.service.InspectionHistory;
+import org.opsli.modulars.generator.table.service.SyncBatch;
+import org.opsli.core.utils.UserUtil;
 import org.opsli.modulars.generator.table.wrapper.GenTableAndColumnModel;
 import org.opsli.modulars.generator.table.wrapper.GenTableModel;
 import org.opsli.plugins.generator.SqlSyncUtil;
@@ -260,29 +263,101 @@ public class GenTableRestController extends BaseRestController<GenTable, GenTabl
         return ResultWrapper.getSuccessResultWrapper(inspectTable(readStructure(id)));
     }
 
-    public record InspectionRequest(List<String> ids) {
+    @Autowired
+    private InspectionHistory inspectionHistory;
+
+    @Autowired
+    private MySqlSyncBuilder mysql;
+
+    public record InspectionRequest(List<String> ids, Boolean archive) {
+        // 旧客户端只传 ids。仅显式 true 才写入检测历史。
+        public InspectionRequest {
+            archive = Boolean.TRUE.equals(archive);
+        }
+
+        public InspectionRequest(List<String> ids) {
+            this(ids, false);
+        }
+
         public void validate() {
-            if (ids == null || ids.size() < 2 || ids.size() > 10
+            int min = archive ? 1 : 2;
+            if (ids == null || ids.size() < min || ids.size() > 10
                     || ids.stream().anyMatch(id -> id == null || !id.matches("[1-9][0-9]{0,18}"))
                     || ids.stream().distinct().count() != ids.size())
-                throw new ServiceException(50174, "请选择 2 至 10 张不同的表进行结构检测");
+                throw new ServiceException(50174, "请选择 " + min + " 至 10 张不同的表进行结构检测");
         }
     }
-    public record InspectionResult(String id, MySqlSyncBuilder.Inspection report, String error) {}
+
+    public record InspectionResult(String id, MySqlSyncBuilder.Inspection report, String error, boolean archived) {}
 
     @PostMapping("/inspectBatch")
     @PreAuthorize("hasAuthority('dev_generator_select')")
-    @Operation(summary = "逐表只读检测 MySQL 结构差异")
+    @Operation(summary = "逐表检测 MySQL 结构差异，可保存个人快照")
     public ResultWrapper<List<InspectionResult>> inspectBatch(@RequestBody InspectionRequest request) {
         GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
         request.validate();
+        boolean archive = request.archive() && (!globalProperties.isEnableDemo()
+                || UserUtil.SUPER_ADMIN.equals(UserUtil.getUser().getUsername()));
         return ResultWrapper.getSuccessResultWrapper(request.ids().stream().map(id -> {
             try {
-                return new InspectionResult(id, inspectTable(readStructure(id)), null);
+                var snapshot = mysql.snapshot(mysqlTable(id));
+                if (archive) inspectionHistory.append(id, snapshot);
+                return new InspectionResult(id, snapshot.report(), null, archive);
             } catch (ServiceException e) {
-                return new InspectionResult(id, null, e.getMessage());
+                return new InspectionResult(id, null, e.getMessage(), false);
             }
         }).toList());
+    }
+
+    @GetMapping("/inspectionHistory")
+    @PreAuthorize("hasAuthority('dev_generator_select')")
+    public ResultWrapper<List<InspectionHistory.Entry>> inspectionHistory(String tableId, Long before) {
+        GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
+        mysqlTable(tableId);
+        return ResultWrapper.getSuccessResultWrapper(inspectionHistory.list(tableId, before));
+    }
+
+    @GetMapping("/inspectionSnapshot")
+    @PreAuthorize("hasAuthority('dev_generator_select')")
+    public ResultWrapper<MySqlSyncBuilder.Snapshot> inspectionSnapshot(String tableId, long id) {
+        GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
+        mysqlTable(tableId);
+        return ResultWrapper.getSuccessResultWrapper(inspectionHistory.read(tableId, id));
+    }
+
+    private GenTableAndColumnModel mysqlTable(String id) {
+        var model = readStructure(id);
+        if (!(SqlSyncUtil.strategy(model) instanceof MySqlSyncBuilder))
+            throw new ServiceException(50102, "当前仅支持 MySQL 结构检测与同步");
+        return model;
+    }
+
+    private SyncBatch batch() {
+        GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
+        super.demoError();
+        return new SyncBatch(mysql, this::mysqlTable);
+    }
+
+    public record BatchRequest(List<SyncBatch.Target> tables) {}
+
+    @PostMapping("/syncBatchPreview")
+    @PreAuthorize("hasAuthority('dev_generator_sync') and hasAuthority('dev_generator_select')")
+    public ResultWrapper<List<SyncBatch.Preview>> syncBatchPreview(@RequestBody BatchRequest request) {
+        return ResultWrapper.getSuccessResultWrapper(batch().preview(request.tables()));
+    }
+
+    @PostMapping("/syncScript")
+    @PreAuthorize("hasAuthority('dev_generator_sync')")
+    public ResultWrapper<String> syncScript(@RequestBody BatchRequest request) {
+        return ResultWrapper.getSuccessResultWrapper(batch().export(request.tables()));
+    }
+
+    @PostMapping("/syncBatch")
+    @PreAuthorize("hasAuthority('dev_generator_sync') and hasAuthority('dev_generator_select')")
+    @OperateLogger(description = "批量同步数据库表",
+            module = ModuleEnum.MODULE_GENERATOR, operationType = OperationTypeEnum.UPDATE, db = true)
+    public ResultWrapper<List<SyncBatch.Result>> syncBatch(@RequestBody BatchRequest request) {
+        return ResultWrapper.getSuccessResultWrapper(batch().execute(request.tables()));
     }
 
     private MySqlSyncBuilder.Inspection inspectTable(GenTableAndColumnModel model) {

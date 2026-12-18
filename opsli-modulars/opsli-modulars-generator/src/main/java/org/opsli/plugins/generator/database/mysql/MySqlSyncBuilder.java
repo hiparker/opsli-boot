@@ -61,10 +61,23 @@ public class MySqlSyncBuilder implements SyncStrategy {
 
     @Override
     public void execute(GenTableAndColumnModel model, String fingerprint) {
+        Plan plan = verified(model, fingerprint);
+        apply(model, plan);
+    }
+
+    public String script(GenTableAndColumnModel model, String fingerprint) {
+        return verified(model, fingerprint).sql();
+    }
+
+    private Plan verified(GenTableAndColumnModel model, String fingerprint) {
         Plan plan = plan(model);
         if (!plan.preview().fingerprint().equals(fingerprint)) {
             throw new GeneratorException(50103, "表结构或配置已变化，请重新预览后再同步");
         }
+        return plan;
+    }
+
+    private void apply(GenTableAndColumnModel model, Plan plan) {
         if (!plan.sql().isEmpty()) {
             jdbc.execute(plan.sql());
         }
@@ -99,6 +112,12 @@ public class MySqlSyncBuilder implements SyncStrategy {
     public record Inspection(String tableName, boolean exists, int configuredCount, int actualCount,
                              List<Difference> differences) {}
 
+    public record Snapshot(Inspection report, List<Difference> fields) {}
+
+    public Snapshot snapshot(GenTableAndColumnModel model) {
+        return snapshot(model, readColumns(model));
+    }
+
     public Inspection inspect(GenTableAndColumnModel model) {
         return inspect(model, readColumns(model));
     }
@@ -120,9 +139,13 @@ public class MySqlSyncBuilder implements SyncStrategy {
 
     // 只读检测复用同步的类型规则，但不构建或执行 DDL，也不因第一处差异中止。
     static Inspection inspect(GenTableAndColumnModel model, List<Column> columns) {
+        return snapshot(model, columns).report();
+    }
+
+    static Snapshot snapshot(GenTableAndColumnModel model, List<Column> columns) {
         var remaining = new LinkedHashMap<String, Column>();
         for (var column : columns) remaining.put(column.name(), column);
-        var differences = new ArrayList<Difference>();
+        var details = new ArrayList<Difference>();
         var fields = model.getColumnList();
         if (fields == null || fields.isEmpty()) throw new GeneratorException(GeneratorMsg.EXCEPTION_CREATE_FIELD_NULL);
         for (var field : fields) {
@@ -134,7 +157,7 @@ public class MySqlSyncBuilder implements SyncStrategy {
             try {
                 expected = type(field);
             } catch (GeneratorException e) {
-                differences.add(new Difference(name, describe(field.getFieldType(), primary, required),
+                details.add(new Difference(name, describe(field.getFieldType(), primary, required),
                         current == null ? null : describe(current), "类型或精度需人工核对"));
                 continue;
             }
@@ -145,12 +168,14 @@ public class MySqlSyncBuilder implements SyncStrategy {
                 if (primary != current.primary()) reasons.add("主键");
                 if (required != current.required()) reasons.add("非空约束");
             }
-            if (!reasons.isEmpty()) differences.add(new Difference(name, describe(expected, primary, required),
+            details.add(new Difference(name, describe(expected, primary, required),
                     current == null ? null : describe(current), String.join("、", reasons)));
         }
         for (var extra : remaining.values())
-            differences.add(new Difference(extra.name(), null, describe(extra), "仅数据库"));
-        return new Inspection(model.getTableName(), !columns.isEmpty(), fields.size(), columns.size(), differences);
+            details.add(new Difference(extra.name(), null, describe(extra), "仅数据库"));
+        var differences = details.stream().filter(d -> !d.reason().isEmpty()).toList();
+        return new Snapshot(new Inspection(model.getTableName(), !columns.isEmpty(), fields.size(),
+                columns.size(), differences), details);
     }
 
     static void checkTable(GenTableAndColumnModel model) {

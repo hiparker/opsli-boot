@@ -133,4 +133,18 @@ class MySqlSyncBuilderTest {
         assertTrue(MySqlSyncBuilder.inspect(sample(), List.of(id, note)).differences().isEmpty());
         assertThrows(GeneratorException.class, () -> MySqlSyncBuilder.build(sample(), actual));
     }
+
+    @Test void historyRetainsMatchingFieldsAndRoundTrips() {
+        var snapshot = MySqlSyncBuilder.snapshot(sample(), List.of(id, note));
+        assertTrue(snapshot.report().differences().isEmpty());
+        assertEquals(2, snapshot.fields().size());
+        assertEquals("varchar(30) NULL", snapshot.fields().getLast().actual());
+        var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
+        assertEquals(snapshot, mapper.readValue(mapper.writeValueAsBytes(snapshot), MySqlSyncBuilder.Snapshot.class));
+        assertThrows(GeneratorException.class, () -> {
+            var table = sample();
+            table.setTableName("gen_inspection_history");
+            MySqlSyncBuilder.checkTable(table);
+        });
+    }
 }

@@ -44,6 +44,26 @@ class GenerationWorkflowTest {
             assertThatThrownBy(() -> invalid.resolve(p)).isInstanceOf(ServiceException.class);
     }
 
+    @Test void onlyExplicitArchiveRequestsMayWriteHistory() {
+        var json = tools.jackson.databind.json.JsonMapper.builder().build();
+        for (var payload : List.of("""
+                {"ids":["1","2"]}
+                """, """
+                {"ids":["1","2"],"archive":null}
+                """, """
+                {"ids":["1","2"],"archive":false}
+                """)) {
+            var legacy = json.readValue(payload, InspectionRequest.class);
+            legacy.validate();
+            assertThat(legacy.archive()).isFalse();
+        }
+        var single = json.readValue("""
+                {"ids":["1"],"archive":true}
+                """, InspectionRequest.class);
+        single.validate();
+        assertThat(single.archive()).isTrue();
+    }
+
     @Test void validatesInspectionBeforeReadingMetadata() {
         new InspectionRequest(List.of("1","2")).validate();
         for (var ids : List.of(List.of("1"), List.of("1","1"), List.of("1","2x"),

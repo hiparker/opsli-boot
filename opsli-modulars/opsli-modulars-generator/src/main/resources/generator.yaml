@@ -6,6 +6,7 @@ opsli:
     - gen_table_column
     - gen_logs
     - gen_code_history
+    - gen_inspection_history
     - gen_code_preset
     - gen_code_plan
     - gen_code_file
