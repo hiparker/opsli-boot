@@ -13,7 +13,7 @@
     <version>${project.parent.version}</version>
 
     <properties>
-        <aphache.poi.version>5.4.0</aphache.poi.version>
+        <apache.poi.version>5.4.0</apache.poi.version>
     </properties>
 
     <dependencies>
@@ -40,13 +40,13 @@
         <dependency>
             <groupId>org.apache.poi</groupId>
             <artifactId>poi</artifactId>
-            <version>${aphache.poi.version}</version>
+            <version>${apache.poi.version}</version>
             <scope>compile</scope>
         </dependency>
         <dependency>
             <groupId>org.apache.poi</groupId>
             <artifactId>poi-ooxml</artifactId>
-            <version>${aphache.poi.version}</version>
+            <version>${apache.poi.version}</version>
             <scope>compile</scope>
         </dependency>
 

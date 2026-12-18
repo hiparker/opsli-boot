@@ -149,7 +149,7 @@ public class HashIdsUtil {
    *
    * @param hash
    *          the encrypt string
-   * @return decryped numbers
+   * @return decrypted numbers
    */
   public long[] decode(String hash) {
     if (hash.isEmpty()) {
@@ -199,7 +199,7 @@ public class HashIdsUtil {
    *
    * @param hash
    *          the encrypt string
-   * @return decryped numbers
+   * @return decrypted numbers
    */
   public String decodeHex(String hash) {
     final StringBuilder result = new StringBuilder();
