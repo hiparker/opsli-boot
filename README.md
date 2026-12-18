@@ -1,4 +1,4 @@
-# OPSLI 快速开发平台 (v3.1.0)
+# OPSLI 快速开发平台 (v3.1.1)
 <div align="center">
  <img width="500" src="https://gitee.com/hiparker/opsli-ui/raw/master/repository-images/logo.png"/>
  <br/> <br/>
@@ -10,7 +10,7 @@
 
 > OPSLI 是一款低代码快速开发平台，零代码开发，致力于做更简洁的后台管理系统！
 
-> **OPSLI v3.1.0** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
+> **OPSLI v3.1.1** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
 
 ## 地址
 
@@ -23,7 +23,7 @@
 
 ## 技术选型
 
-### 前端（`opsli-ui` v3.1.0）
+### 前端（`opsli-ui` v3.1.1）
 
 - **React 18.3 + TypeScript 5.9 + Vite 8** 双前端工作台：
   - `opsli-arco`（Arco Design 2）
@@ -57,6 +57,12 @@
 默认运行单元测试和本地集成测试，使用内存数据库，无需连接业务库。仅在独立压测环境中执行 `./mvnw -pl opsli-modulars/opsli-modulars-system -am -Dtest=LimiterLoadIT -Dsurefire.failIfNoSpecifiedTests=false test`，该命令会向本机 8080 端口发出 1000 次请求
 
 MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注册一次。编辑数据时请回传查询得到的 `version`，若收到业务码 `10107`，请刷新数据并核对修改，避免直接重试。旧客户端不传 `version` 仍可更新，这类写入无法检测并发修改
+
+### v3.1.1 代码生成与历史回溯
+
+从 v3.1.0 升级时请先备份数据库，执行 [3.1.1.sql](db-file/2.2-springboot3/generator/3.1.1.sql) 新建历史表，再依次更新全部后端和前端。新库使用该目录的 MySQL Dockerfile 初始化时会自动执行增量脚本。已有数据库请勿重放初始化 SQL
+
+代码生成支持预览、校验内容指纹、按文件下载和历史版本回溯。内置 React 模板可生成一层主子表及关联明细接口，明细复用主表权限，有明细时禁止删除主记录
 
 ### v3.1.0 个人消息中心
 
@@ -148,6 +154,16 @@ MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注�
 **高扩展API管控**：自动支持v1-vn 多版本、多终端接口兼容，业务扩展不打架
 
 **代码生成**：采用自研的代码生成器 + JFinal Enjoy 模板引擎，内置 `ReactArcoDesign` / `ReactAntDesign` 与经典模板，在线可视化生成并导出前后端代码，支持在线编辑自定义代码模板
+
+生成预览与按文件下载共用 `dev_generator_create` 权限。先执行 [生成历史升级脚本](db-file/2.2-springboot3/generator/3.1.1.sql)，再升级全部后端，最后更新两套 React 前端。脚本仅创建历史表，可重复执行。Vue 2 仍可按原接口直接下载全量 ZIP
+
+- `POST /api/v1/generator/logs/preview` 使用与生成相同的表单参数，返回按路径排序的 `files`、预览时间 `stamp` 与内容指纹 `fingerprint`，不保存生成记录
+- `GET /api/v1/generator/logs/create` 在原参数上附加 `stamp`、`fingerprint` 与逗号分隔的 `selected` 文件下标（从 0 开始）。服务端重新渲染，核对全部文件路径和内容后仅打包所选文件。超过 30 分钟或内容变化返回 `50145`，生成记录冲突返回 `10107`。更新时请回传查询所得的 `id` 和 `version`，包括初始版本 0
+- 主子表生成在预览和确认时同时提供 `childTableId` 和 `foreignKey`，支持内置 React 模板的一层一对多关联。主表与子表各自使用单列 id 主键，关联字段须为子表实际业务列，数据库类型与主键匹配、Java 类型为 String。当前按主记录先保存、明细分别维护的方式生成，明细接口路径为 `/{module}/{submodule}/details/{owner}/...`，复用主表菜单权限。首次集成需同时合入主表服务、明细服务及前端资源
+- `GET /api/v1/generator/logs/history?tableId=...` 查询当前租户、当前用户的生成版本，按 ID 降序，最多返回 11 条。显示前 10 条，若有第 11 条，使用第 10 条 ID 作为下一页的 `before`。同目录下 `revision`、`downloadRevision` 均传 `tableId` 与历史 `id`。下载历史无需重新渲染，不写新版本
+- `gen_code_history` 在生成事务内压缩保存实际选中的源码和配置，不记录浏览器本地文件。历史从升级后开始，不自动清理，需按项目容量和源码保密要求安排数据库备份与保留策略。回溯只提供历史文件及参数，不执行数据库回滚或应用部署
+
+
 
 **多租户功能**：采用自研完善的多租户SaaS功能，提供行业SaaS全套解决方案
 
