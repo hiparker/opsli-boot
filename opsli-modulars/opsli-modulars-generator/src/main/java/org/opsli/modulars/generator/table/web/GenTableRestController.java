@@ -41,6 +41,8 @@ import org.opsli.modulars.generator.table.service.IGenTableService;
 import org.opsli.modulars.generator.table.wrapper.GenTableAndColumnModel;
 import org.opsli.modulars.generator.table.wrapper.GenTableModel;
 import org.opsli.plugins.generator.SqlSyncUtil;
+import org.opsli.plugins.generator.database.mysql.MySqlSyncBuilder;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.opsli.plugins.generator.exception.GeneratorException;
 import org.opsli.plugins.generator.msg.GeneratorMsg;
 import org.opsli.plugins.generator.utils.GeneratorHandleUtil;
@@ -248,9 +250,24 @@ public class GenTableRestController extends BaseRestController<GenTable, GenTabl
         return ResultWrapper.getSuccessResultWrapper(SqlSyncUtil.strategy(model).preview(model));
     }
 
+    @GetMapping("/inspect")
+    @PreAuthorize("hasAuthority('dev_generator_select')")
+    @Operation(summary = "只读检测 MySQL 表结构差异")
+    public ResultWrapper<MySqlSyncBuilder.Inspection> inspect(String id) {
+        GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
+        var model = readStructure(id);
+        if (!(SqlSyncUtil.strategy(model) instanceof MySqlSyncBuilder mysql))
+            throw new ServiceException(50102, "当前仅支持 MySQL 结构检测");
+        return ResultWrapper.getSuccessResultWrapper(mysql.inspect(model));
+    }
+
     private GenTableAndColumnModel syncModel(String id) {
         GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
         super.demoError();
+        return readStructure(id);
+    }
+
+    private GenTableAndColumnModel readStructure(String id) {
         GenTableAndColumnModel model = WrapperUtil.transformInstance(IService.get(id), GenTableAndColumnModel.class);
         if (model == null) {
             throw new GeneratorException(GeneratorMsg.EXCEPTION_SYNC_NULL);

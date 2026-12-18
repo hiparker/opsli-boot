@@ -78,8 +78,12 @@ public class MySqlSyncBuilder implements SyncStrategy {
     record Plan(SyncPreview preview, String sql) {}
 
     private Plan plan(GenTableAndColumnModel model) {
+        return build(model, readColumns(model));
+    }
+
+    private List<Column> readColumns(GenTableAndColumnModel model) {
         checkTable(model);
-        List<Column> columns = jdbc.query("""
+        return jdbc.query("""
                 SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH,
                        NUMERIC_PRECISION, NUMERIC_SCALE, COLUMN_KEY, IS_NULLABLE
                 FROM INFORMATION_SCHEMA.COLUMNS
@@ -89,7 +93,64 @@ public class MySqlSyncBuilder implements SyncStrategy {
                 rs.getObject(3, Long.class), rs.getObject(4, Integer.class),
                 rs.getObject(5, Integer.class), "PRI".equals(rs.getString(6)),
                 "NO".equals(rs.getString(7))), model.getTableName());
-        return build(model, columns);
+    }
+
+    public record Difference(String field, String configured, String actual, String reason) {}
+    public record Inspection(String tableName, boolean exists, int configuredCount, int actualCount,
+                             List<Difference> differences) {}
+
+    public Inspection inspect(GenTableAndColumnModel model) {
+        return inspect(model, readColumns(model));
+    }
+
+    private static String describe(String type, boolean primary, boolean required) {
+        return type + (primary ? " PRIMARY KEY" : required ? " NOT NULL" : " NULL");
+    }
+
+    private static String describe(Column column) {
+        String type = column.type();
+        type += switch (type) {
+            case "char", "varchar" -> "(" + column.length() + ")";
+            case "decimal", "float", "double" -> column.scale() == null ? "" : "(" + column.precision() + "," + column.scale() + ")";
+            case "bit" -> "(" + column.precision() + ")";
+            default -> "";
+        };
+        return describe(type, column.primary(), column.required());
+    }
+
+    // 只读检测复用同步的类型规则，但不构建或执行 DDL，也不因第一处差异中止。
+    static Inspection inspect(GenTableAndColumnModel model, List<Column> columns) {
+        var remaining = new LinkedHashMap<String, Column>();
+        for (var column : columns) remaining.put(column.name(), column);
+        var differences = new ArrayList<Difference>();
+        var fields = model.getColumnList();
+        if (fields == null || fields.isEmpty()) throw new GeneratorException(GeneratorMsg.EXCEPTION_CREATE_FIELD_NULL);
+        for (var field : fields) {
+            String name = field.getFieldName();
+            var current = remaining.remove(name);
+            boolean primary = "1".equals(field.getIzPk());
+            boolean required = primary || "1".equals(field.getIzNotNull());
+            String expected;
+            try {
+                expected = type(field);
+            } catch (GeneratorException e) {
+                differences.add(new Difference(name, describe(field.getFieldType(), primary, required),
+                        current == null ? null : describe(current), "类型或精度需人工核对"));
+                continue;
+            }
+            var reasons = new ArrayList<String>();
+            if (current == null) reasons.add("仅配置");
+            else {
+                if (!matches(current, field, expected)) reasons.add("类型或长度");
+                if (primary != current.primary()) reasons.add("主键");
+                if (required != current.required()) reasons.add("非空约束");
+            }
+            if (!reasons.isEmpty()) differences.add(new Difference(name, describe(expected, primary, required),
+                    current == null ? null : describe(current), String.join("、", reasons)));
+        }
+        for (var extra : remaining.values())
+            differences.add(new Difference(extra.name(), null, describe(extra), "仅数据库"));
+        return new Inspection(model.getTableName(), !columns.isEmpty(), fields.size(), columns.size(), differences);
     }
 
     static void checkTable(GenTableAndColumnModel model) {

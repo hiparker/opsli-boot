@@ -119,4 +119,18 @@ class MySqlSyncBuilderTest {
         table.getColumnList().getLast().setFieldLength(40);
         assertEquals(50103, assertThrows(GeneratorException.class, () -> builder.execute(table, fingerprint)).getCode());
     }
+
+    @Test void inspectionIncludesBothDirectionsAndAllConstraintsWithoutGeneratingSql() {
+        var actual = List.of(new Column("id", "int", null, 10, 0, false, false),
+                new Column("other", "varchar", 100L, null, null, false, false));
+        var inspection = MySqlSyncBuilder.inspect(sample(), actual);
+        assertEquals(3, inspection.differences().size());
+        assertEquals("类型或长度、主键、非空约束", inspection.differences().get(0).reason());
+        assertEquals("仅配置", inspection.differences().get(1).reason());
+        assertEquals("仅数据库", inspection.differences().get(2).reason());
+        assertEquals("varchar(100) NULL", inspection.differences().get(2).actual());
+        assertFalse(MySqlSyncBuilder.inspect(sample(), List.of()).exists());
+        assertTrue(MySqlSyncBuilder.inspect(sample(), List.of(id, note)).differences().isEmpty());
+        assertThrows(GeneratorException.class, () -> MySqlSyncBuilder.build(sample(), actual));
+    }
 }
