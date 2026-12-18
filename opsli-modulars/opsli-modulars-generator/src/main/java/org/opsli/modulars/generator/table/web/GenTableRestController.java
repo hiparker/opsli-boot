@@ -43,6 +43,8 @@ import org.opsli.modulars.generator.table.wrapper.GenTableModel;
 import org.opsli.plugins.generator.SqlSyncUtil;
 import org.opsli.plugins.generator.database.mysql.MySqlSyncBuilder;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.opsli.plugins.generator.exception.GeneratorException;
 import org.opsli.plugins.generator.msg.GeneratorMsg;
 import org.opsli.plugins.generator.utils.GeneratorHandleUtil;
@@ -255,10 +257,38 @@ public class GenTableRestController extends BaseRestController<GenTable, GenTabl
     @Operation(summary = "只读检测 MySQL 表结构差异")
     public ResultWrapper<MySqlSyncBuilder.Inspection> inspect(String id) {
         GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
-        var model = readStructure(id);
+        return ResultWrapper.getSuccessResultWrapper(inspectTable(readStructure(id)));
+    }
+
+    public record InspectionRequest(List<String> ids) {
+        public void validate() {
+            if (ids == null || ids.size() < 2 || ids.size() > 10
+                    || ids.stream().anyMatch(id -> id == null || !id.matches("[1-9][0-9]{0,18}"))
+                    || ids.stream().distinct().count() != ids.size())
+                throw new ServiceException(50174, "请选择 2 至 10 张不同的表进行结构检测");
+        }
+    }
+    public record InspectionResult(String id, MySqlSyncBuilder.Inspection report, String error) {}
+
+    @PostMapping("/inspectBatch")
+    @PreAuthorize("hasAuthority('dev_generator_select')")
+    @Operation(summary = "逐表只读检测 MySQL 结构差异")
+    public ResultWrapper<List<InspectionResult>> inspectBatch(@RequestBody InspectionRequest request) {
+        GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
+        request.validate();
+        return ResultWrapper.getSuccessResultWrapper(request.ids().stream().map(id -> {
+            try {
+                return new InspectionResult(id, inspectTable(readStructure(id)), null);
+            } catch (ServiceException e) {
+                return new InspectionResult(id, null, e.getMessage());
+            }
+        }).toList());
+    }
+
+    private MySqlSyncBuilder.Inspection inspectTable(GenTableAndColumnModel model) {
         if (!(SqlSyncUtil.strategy(model) instanceof MySqlSyncBuilder mysql))
             throw new ServiceException(50102, "当前仅支持 MySQL 结构检测");
-        return ResultWrapper.getSuccessResultWrapper(mysql.inspect(model));
+        return mysql.inspect(model);
     }
 
     private GenTableAndColumnModel syncModel(String id) {
