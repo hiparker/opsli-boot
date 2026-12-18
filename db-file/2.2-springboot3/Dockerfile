@@ -17,3 +17,4 @@ COPY ./3.1.0-inbox.sql /docker-entrypoint-initdb.d/opsli-inbox.sql
 COPY ./3.1.0-notice.sql /docker-entrypoint-initdb.d/opsli-notice.sql
 COPY ./generator/3.1.1.sql /docker-entrypoint-initdb.d/opsli-generator-history.sql
 COPY ./generator/3.1.2.sql /docker-entrypoint-initdb.d/opsli-generator-preset.sql
+COPY ./generator/3.1.3.sql /docker-entrypoint-initdb.d/opsli-generator-plan.sql

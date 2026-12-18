@@ -23,8 +23,10 @@ public class GenerationHistory {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String SCOPE = " tenant_id=? AND user_id=? AND table_id=? ";
     private final JdbcTemplate jdbc;
+    private final GenerationIndex index;
 
-    public GenerationHistory(JdbcTemplate jdbc) {
+    public GenerationHistory(JdbcTemplate jdbc, GenerationIndex index) {
+        this.index = index;
         this.jdbc = jdbc;
     }
 
@@ -53,6 +55,7 @@ public class GenerationHistory {
     }
 
     public void append(GenLogsModel m, String stamp, List<CodePreview.Source> files) {
+        index.record(m, stamp, files);
         var options = new Options(m.getTableType(), m.getTemplateId(), m.getPackageName(), m.getModuleName(),
                 m.getSubModuleName(), m.getCodeTitle(), m.getCodeTitleBrief(), m.getAuthorName(),
                 m.getChildTableId(), m.getForeignKey());

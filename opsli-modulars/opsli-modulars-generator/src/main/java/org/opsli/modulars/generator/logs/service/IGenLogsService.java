@@ -51,6 +51,8 @@ public interface IGenLogsService extends CrudServiceInterface<GenLogs, GenLogsMo
      */
     GenLogsModel getByTableId(String tableId);
 
+    List<BatchSelection.Defaults> batchDefaults(BatchSelection selection);
+
     List<CodePreview> previewBatch(GenerationBatch batch);
 
     List<CodePreview.Source> createBatch(GenerationBatch batch);

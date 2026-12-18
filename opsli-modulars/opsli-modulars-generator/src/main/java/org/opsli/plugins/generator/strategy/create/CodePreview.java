@@ -15,7 +15,11 @@ import java.util.List;
 import java.util.TreeSet;
 
 /** 文件编号仅在当前预览内有效，按路径排序，下载不接受客户端提供的路径或内容。 */
-public record CodePreview(String stamp, String fingerprint, List<Source> files) {
+public record CodePreview(String stamp, String fingerprint, List<Source> files, List<String> changes) {
+    public CodePreview(String stamp, String fingerprint, List<Source> files) {
+        this(stamp, fingerprint, files, null);
+    }
+
     static final DateTimeFormatter FORMAT = DateTimeFormatter.ofPattern("uuuuMMddHHmmss")
             .withResolverStyle(java.time.format.ResolverStyle.STRICT);
 
@@ -66,8 +70,12 @@ public record CodePreview(String stamp, String fingerprint, List<Source> files) 
         }
     }
 
-    public List<Source> select(String expected, String selected) {
+    public void verifyFingerprint(String expected) {
         if (!fingerprint.equals(expected)) throw stale();
+    }
+
+    public List<Source> select(String expected, String selected) {
+        verifyFingerprint(expected);
         if (selected == null || selected.isBlank()) throw new GeneratorException(GeneratorMsg.EXCEPTION_CREATE_SELECTION);
         var indices = new TreeSet<Integer>();
         for (String part : selected.split(",", -1)) {

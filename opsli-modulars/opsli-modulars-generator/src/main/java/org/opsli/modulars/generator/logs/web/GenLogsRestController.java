@@ -37,6 +37,7 @@ import org.opsli.modulars.generator.logs.entity.GenLogs;
 import org.opsli.modulars.generator.logs.service.IGenLogsService;
 import org.opsli.modulars.generator.logs.wrapper.GenLogsModel;
 import org.opsli.plugins.generator.strategy.create.CodePreview;
+import org.opsli.modulars.generator.logs.service.BatchSelection;
 import org.opsli.modulars.generator.logs.service.GenerationBatch;
 import org.opsli.plugins.generator.utils.GeneratorHandleUtil;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -55,6 +56,14 @@ public class GenLogsRestController extends BaseRestController<GenLogs, GenLogsMo
 
     @Autowired
     private GenerationHistory history;
+
+    @Operation(summary = "核对批量选表并读取各表最近一次生成参数")
+    @PostMapping("/batchDefaults")
+    @PreAuthorize("hasAuthority('dev_generator_select') and hasAuthority('dev_generator_create')")
+    public ResultWrapper<List<BatchSelection.Defaults>> batchDefaults(@RequestBody BatchSelection selection) {
+        GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
+        return ResultWrapper.getSuccessResultWrapper(IService.batchDefaults(selection));
+    }
 
     @PostMapping("/previewBatch")
     @PreAuthorize("hasAuthority('dev_generator_create')")

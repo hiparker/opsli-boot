@@ -18,6 +18,7 @@ package org.opsli.modulars.generator.logs.service.impl;
 import org.opsli.modulars.generator.template.service.IGenTemplateService;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.ArrayList;
 import cn.hutool.core.collection.CollUtil;
@@ -42,10 +43,12 @@ import org.opsli.modulars.generator.importable.mapper.MySQLDatabaseTableMapper;
 import org.opsli.modulars.generator.logs.entity.GenLogs;
 import org.opsli.modulars.generator.logs.mapper.GenLogsMapper;
 import org.opsli.modulars.generator.logs.service.IGenLogsService;
+import org.opsli.modulars.generator.logs.service.GenerationIndex;
 import org.opsli.modulars.generator.logs.service.GenerationHistory;
 import org.opsli.modulars.generator.logs.wrapper.GenBuilderModel;
 import org.opsli.modulars.generator.logs.wrapper.GenLogsModel;
 import org.opsli.plugins.generator.strategy.create.CodePreview;
+import org.opsli.modulars.generator.logs.service.BatchSelection;
 import org.opsli.modulars.generator.logs.service.GenerationBatch;
 import org.opsli.modulars.generator.table.entity.GenTable;
 import org.opsli.modulars.generator.table.service.IGenTableService;
@@ -83,6 +86,8 @@ public class GenLogsServiceImpl extends CrudServiceImpl<GenLogsMapper, GenLogs, 
     private MySQLDatabaseTableMapper databaseMapper;
     @Autowired
     private GenerationHistory history;
+    @Autowired
+    private GenerationIndex index;
     @Autowired
     private IGenTemplateService templates;
 
@@ -147,7 +152,7 @@ public class GenLogsServiceImpl extends CrudServiceImpl<GenLogsMapper, GenLogs, 
     @Transactional(readOnly = true)
     public CodePreview preview(GenLogsModel model) {
         normalize(model);
-        return CodeBuilder.INSTANCE.render(prepare(model), null);
+        return index.compare(model, CodeBuilder.INSTANCE.render(prepare(model), null));
     }
 
     @Override
@@ -164,6 +169,31 @@ public class GenLogsServiceImpl extends CrudServiceImpl<GenLogsMapper, GenLogs, 
         if (save(model) == null) throw new GeneratorException(GeneratorMsg.EXCEPTION_CREATE_NULL);
         history.append(model, preview.stamp(), files);
         CodeBuilder.INSTANCE.download(preview.stamp(), files, response);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<BatchSelection.Defaults> batchDefaults(BatchSelection selection) {
+        var ids = selection.ids();
+        var tables = new HashMap<String, GenTable>();
+        for (var table : iGenTableService.findList(new QueryWrapper<GenTable>().in("id", ids)))
+            tables.put(table.getId(), table);
+        for (int i = 0; i < ids.size(); i++) {
+            var item = selection.tables().get(i);
+            var table = tables.get(item.id());
+            if (table == null || !item.tableType().equals(table.getTableType())
+                    || !table.getTableName().equals(item.tableName()))
+                throw new ServiceException(50171, "第 " + (i + 1)
+                        + " 张表已变更或不可用，请移除后重新选择");
+        }
+
+        // 旧库可能有重复记录，保持与 getByTableId 相同的最新版本判定。
+        var latest = new HashMap<String, GenLogs>();
+        for (var log : findList(new QueryWrapper<GenLogs>().in("table_id", ids).orderByDesc("update_time", "id")))
+            latest.putIfAbsent(log.getTableId(), log);
+        return ids.stream().map(id -> new BatchSelection.Defaults(id, tables.get(id).getComments(),
+                latest.containsKey(id) ? WrapperUtil.transformInstance(latest.get(id), GenLogsModel.class) : null))
+                .toList();
     }
 
     @Override
@@ -190,7 +220,7 @@ public class GenLogsServiceImpl extends CrudServiceImpl<GenLogsMapper, GenLogs, 
             var preview = batch.bind(i, CodeBuilder.INSTANCE.render(builder, stamp));
             for (var file : preview.files()) size += file.content().getBytes(StandardCharsets.UTF_8).length;
             if (size > 8 * 1024 * 1024) throw new ServiceException(50169, "预览总量超过 8 MiB，请分批生成");
-            result.add(preview);
+            result.add(generating ? preview : index.compare(model, preview));
         }
         return result;
     }
@@ -208,11 +238,19 @@ public class GenLogsServiceImpl extends CrudServiceImpl<GenLogsMapper, GenLogs, 
         var selected = new ArrayList<List<CodePreview.Source>>();
         for (int i = 0; i < models.size(); i++) {
             var selection = batch.selections().get(i);
-            verifyLog(models.get(i));
-            selected.add(previews.get(i).select(selection.fingerprint(), selection.selected()));
+            var model = models.get(i);
+            var last = verifyLog(model);
+            // 跳过的表不执行 save，需在此核对版本，其余表仍由更新时的乐观锁校验。
+            if (Boolean.TRUE.equals(selection.skip()) && last != null
+                    && !model.getVersion().equals(last.getVersion()))
+                throw new ServiceException(CoreMsg.SQL_EXCEPTION_UPDATE_CONFLICT);
+            selected.add(selection.resolve(previews.get(i)));
         }
+        if (selected.stream().allMatch(List::isEmpty))
+            throw new ServiceException(50166, "请至少选择一个文件");
         var files = new ArrayList<CodePreview.Source>();
         for (int i = 0; i < models.size(); i++) {
+            if (selected.get(i).isEmpty()) continue;
             var model = models.get(i);
             var folder = iGenTableService.get(model.getTableId()).getTableName();
             if (save(model) == null) throw new GeneratorException(GeneratorMsg.EXCEPTION_CREATE_NULL);
@@ -233,11 +271,12 @@ public class GenLogsServiceImpl extends CrudServiceImpl<GenLogsMapper, GenLogs, 
         verifyLog(model);
     }
 
-    private void verifyLog(GenLogsModel model) {
+    private GenLogsModel verifyLog(GenLogsModel model) {
         GenLogsModel last = getByTableId(model.getTableId());
         if (last == null ? StringUtils.isNotBlank(model.getId()) : !last.getId().equals(model.getId())) {
             throw new ServiceException(CoreMsg.SQL_EXCEPTION_UPDATE_CONFLICT);
         }
+        return last;
     }
 
     @Override

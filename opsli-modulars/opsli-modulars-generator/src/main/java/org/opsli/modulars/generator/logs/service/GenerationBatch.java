@@ -15,7 +15,18 @@ import java.util.Locale;
 /** 客户端只提交生成参数和选择编号，不接受客户端提供的文件路径或源码。 */
 public record GenerationBatch(List<Config> tables, List<Selection> selections) {
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    public record Selection(String stamp, String fingerprint, String selected) {}
+    public record Selection(String stamp, String fingerprint, String selected, Boolean skip) {
+        public Selection(String stamp, String fingerprint, String selected) {
+            this(stamp, fingerprint, selected, false);
+        }
+
+        public List<CodePreview.Source> resolve(CodePreview preview) {
+            if (!Boolean.TRUE.equals(skip)) return preview.select(fingerprint, selected);
+            if (!"".equals(selected)) throw new ServiceException(50166, "跳过的表不能同时选择文件");
+            preview.verifyFingerprint(fingerprint);
+            return List.of();
+        }
+    }
     public record Config(String tableId, String id, Integer version, String tableType, String templateId,
                          String packageName, String moduleName, String subModuleName, String authorName,
                          String codeTitle, String codeTitleBrief) {
