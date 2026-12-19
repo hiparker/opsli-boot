@@ -27,7 +27,7 @@ public class SpringDocConfig {
                         .url("http://www.opsli.com")
                         .email("meet.pace@foxmail.com")
                 )
-                .version("3.2.2")
+                .version("3.3.0")
                 .license(new License().name("Apache 2.0").url("http://www.opsli.com")));
         openApi.externalDocs(new ExternalDocumentation()
                 .description("OPSLi 快速开发平台官方文档")

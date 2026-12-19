@@ -1,4 +1,4 @@
-# OPSLI 快速开发平台 (v3.2.2)
+# OPSLI 快速开发平台 (v3.3.0)
 <div align="center">
  <img width="500" src="https://gitee.com/hiparker/opsli-ui/raw/master/repository-images/logo.png"/>
  <br/> <br/>
@@ -10,7 +10,7 @@
 
 > OPSLI 是一款低代码快速开发平台，零代码开发，致力于做更简洁的后台管理系统！
 
-> **OPSLI v3.2.2** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
+> **OPSLI v3.3.0** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
 
 ## 地址
 
@@ -23,7 +23,7 @@
 
 ## 技术选型
 
-### 前端（`opsli-ui` v3.2.2）
+### 前端（`opsli-ui` v3.3.0）
 
 - **React 18.3 + TypeScript 5.9 + Vite 8** 双前端工作台：
   - `opsli-arco`（Arco Design 2）
@@ -57,6 +57,29 @@
 默认运行单元测试和本地集成测试，使用内存数据库，无需连接业务库。仅在独立压测环境中执行 `./mvnw -pl opsli-modulars/opsli-modulars-system -am -Dtest=LimiterLoadIT -Dsurefire.failIfNoSpecifiedTests=false test`，该命令会向本机 8080 端口发出 1000 次请求
 
 MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注册一次。编辑数据时请回传查询得到的 `version`，若收到业务码 `10107`，请刷新数据并核对修改，避免直接重试。旧客户端不传 `version` 仍可更新，这类写入无法检测并发修改
+
+### v3.3.0 升级说明
+
+从 v3.2.2 升级无需新增 SQL。请先更新全部后端实例，再更新 Arco Design 和 Ant Design 前端。多实例部署须共享 Redis。已有模块按需增量合并主控制器和前端 `resource.ts`，核对允许筛选和导入的字段以及角色权限。Vue 2 保留原有列表与导入流程
+
+### v3.3.0 · Excel 智能导入
+
+- 保留原 Excel 导入接口。新入口复用业务控制器的导入权限、字段校验、字典与分批保存逻辑。内置 React 模板为单表和主子表的主表声明 `@SmartImport`，只允许白名单内的可编辑业务字段。旧模块需合并控制器和前端资源定义，已有汽车示例可参考。本轮无需新增 SQL
+- `excel/smart/inspect` 读取首张工作表第一行表头，支持 .xls 和 .xlsx，每个文件最多 10 MB、64 列、10 万行数据。可选的 `suggest` 只向模型发送待匹配表头及可选字段，不传文件名、数据行和字典选项。使用平台配置和额度，调用用途为 `IMPORT`
+- `preview` 逐行检查必填、格式、字典、公式及文件内重复数据。按映射顺序转换后的整行相同才算重复，不查询数据库推测业务唯一键。最多返回前 20 行通过样例，错误超过 10 万项需拆分文件
+- 智能导入兼容 Excel 数字日期和 .xlsx 的 ISO 8601 日期单元格（`t="d"`）。纯日期保留原日历日，附带时间时仅接受午夜。ISO 日期时间按秒存储，有偏移量时换算为北京时间，无偏移量时按北京时间解释。非零小数秒和无效日期定位到原单元格
+- 全部通过才签发 10 分钟有效的一次性凭证。`confirm` 重新核对权限、用户、租户、资源、文件、映射、字段和字典，重新校验后每 1000 行一批，在同一事务内新增。约束冲突整批回滚，不覆盖原数据。相同身份和上下文下，同一文件和映射在提交后 10 分钟内拒绝重复提交。多实例须共享 Redis
+
+### v3.3.0 · 业务列表 AI 筛选
+
+用户主动描述需求 → 服务端校验查询权限和可筛选字段 → 模型转换一次 → 服务端复核条件 → 用户编辑确认 → 原列表 `findPage`
+
+- `GET /api/v1/ai/filter/capabilities?resource=biz/invoice` 只返回 `enabled`、`remote`、`version`。客户端须按实际资源路径调用
+- `POST /api/v1/ai/filter/parse` 只接受 `resource`、`text`（1 至 300 字）、`remote` 和 `version`。后两项来自刚获取的能力信息，服务变更后重新确认。转换只返回普通查询参数，例如 `{"buyerName_LIKE":"星河办公","issued_BEGIN":"2026-12-01","issued_END":"2026-12-31"}`。此接口不执行列表查询，也不接受 SQL 和客户端自定义字段
+- 使用平台启用的模型、并发限制及每日总额度，调用记录标为 `FILTER`，不记录提问、结果或列表数据。模型仅接收查询描述、筛选字段元数据、日期和转换规则。日期按北京时间解释，字典名称在服务端按当前身份解析。业务角色不因此获得模型管理或生成器权限
+- 基于 v3.2.2 无需额外 SQL。内置 React 模板在单表和主表的控制器上生成 `@org.opsli.common.annotation.AiFilter`，只开放支持的列表查询字段。子表仍通过主表详情访问。整组拒绝未知参数、错误类型、非法日期、逆序范围和无法对应的字典项
+- 旧模块可增量合并主控制器和前端 `resource.ts`，重新编译部署。手工接入时在控制器声明 `@AiFilter({"buyerName:LIKE:text:购方名称","issued:RANGE:date:开票日期"})`，并在前端资源声明 `aiFilter: ['buyerName', 'issued']`。支持文本 LIKE/EQ、日期时间或数字 RANGE/EQ、字典 EQ（如 `state:EQ:select:状态:字典编号`，末段替换为实际编号）。先检查业务敏感字段是否应排除
+- 仅面向标准 `@ApiRestController` 列表及其 `findPage` 的简单 `hasAuthority('模块_子模块_select')` 查询权限，复合鉴权不会自动开放。新菜单默认平台可见，业务租户使用时还需按业务需要配置父菜单、业务菜单、查看按钮的可见范围和角色授权，数据隔离仍由原业务接口负责
 
 ### AI 业务设计助手
 
