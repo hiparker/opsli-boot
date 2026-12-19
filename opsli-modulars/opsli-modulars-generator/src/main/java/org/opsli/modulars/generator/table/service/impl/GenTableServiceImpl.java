@@ -19,12 +19,16 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.apache.commons.lang3.StringUtils;
+import org.opsli.common.exception.ServiceException;
+import org.opsli.core.msg.CoreMsg;
+import org.opsli.modulars.generator.table.design.DesignRelations;
 import org.opsli.common.constants.MyBatisConstants;
 import org.opsli.common.enums.DictType;
 import org.opsli.common.utils.WrapperUtil;
 import org.opsli.core.base.service.impl.CrudServiceImpl;
 import org.opsli.plugins.generator.exception.GeneratorException;
 import org.opsli.plugins.generator.msg.GeneratorMsg;
+import org.opsli.modulars.generator.column.entity.GenTableColumn;
 import org.opsli.modulars.generator.column.service.IGenTableColumnService;
 import org.opsli.modulars.generator.column.wrapper.GenTableColumnModel;
 import org.opsli.modulars.generator.logs.service.IGenLogsService;
@@ -65,6 +69,9 @@ public class GenTableServiceImpl extends CrudServiceImpl<GenTableMapper, GenTabl
     @Lazy
     @Autowired
     private IGenLogsService iGenLogsService;
+
+    @Autowired
+    private DesignRelations relations;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -135,7 +142,7 @@ public class GenTableServiceImpl extends CrudServiceImpl<GenTableMapper, GenTabl
             for (GenTableColumnModel tableColumnModel : columnList) {
                 tableColumnModel.setTableId(tableModel.getId());
             }
-            iGenTableColumnService.insertBatch(columnList);
+            if (!iGenTableColumnService.insertBatch(columnList)) throw new ServiceException(CoreMsg.SQL_EXCEPTION_INSERT);
             model.setId(tableModel.getId());
         }
     }
@@ -147,6 +154,13 @@ public class GenTableServiceImpl extends CrudServiceImpl<GenTableMapper, GenTabl
         // 保存表头数据
         tableModel = this.update(tableModel);
         if(tableModel != null){
+            // 表头更新后持有行锁，旧客户端漏传租户字段时回滚整次修改。
+            if (model.getColumnList().stream().noneMatch(c -> "tenant_id".equals(c.getFieldName()))
+                    && !iGenTableColumnService.findList(new QueryWrapper<GenTableColumn>().select("id")
+                            .eq("table_id", tableModel.getId()).eq("field_name", "tenant_id")
+                            .last("FOR UPDATE")).isEmpty()) {
+                throw new ServiceException(50149, "已启用多租户，不能移除 tenant_id 字段");
+            }
             // 删除旧字段 全部新增
             iGenTableColumnService.delByTableId(tableModel.getId());
 
@@ -155,7 +169,7 @@ public class GenTableServiceImpl extends CrudServiceImpl<GenTableMapper, GenTabl
             for (GenTableColumnModel tableColumnModel : columnList) {
                 tableColumnModel.setTableId(tableModel.getId());
             }
-            iGenTableColumnService.insertBatch(columnList);
+            if (!iGenTableColumnService.insertBatch(columnList)) throw new ServiceException(CoreMsg.SQL_EXCEPTION_INSERT);
         }
     }
 
@@ -172,6 +186,7 @@ public class GenTableServiceImpl extends CrudServiceImpl<GenTableMapper, GenTabl
 
         // 删除生成记录
         iGenLogsService.delByTableId(id);
+        relations.remove(id);
     }
 
     @Override
@@ -188,6 +203,7 @@ public class GenTableServiceImpl extends CrudServiceImpl<GenTableMapper, GenTabl
 
         // 删除生成记录
         iGenLogsService.delByTableIds(ids);
+        relations.remove(ids);
     }
 
     @Override

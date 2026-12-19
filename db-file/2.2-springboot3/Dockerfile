@@ -21,3 +21,4 @@ COPY ./generator/3.1.3.sql /docker-entrypoint-initdb.d/opsli-generator-plan.sql
 COPY ./generator/3.1.4.sql /docker-entrypoint-initdb.d/opsli-generator-inspection.sql
 COPY ./generator/3.2.0.sql /docker-entrypoint-initdb.d/opsli-generator-model.sql
 COPY ./generator/3.2.1.sql /docker-entrypoint-initdb.d/opsli-generator-tenant-dict.sql
+COPY ./generator/3.2.2.sql /docker-entrypoint-initdb.d/opsli-generator-relation.sql
