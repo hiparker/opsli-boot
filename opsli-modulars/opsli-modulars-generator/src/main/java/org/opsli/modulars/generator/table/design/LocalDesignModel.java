@@ -103,7 +103,7 @@ public class LocalDesignModel {
         }
     }
 
-    record Reply(Outcome outcome, Usage usage, TableDraft draft, Map<String, String> filters) {
+    record Reply(Outcome outcome, Usage usage, TableDraft draft, Map<String, ?> filters) {
         Reply(Outcome outcome, Usage usage, TableDraft draft) {
             this(outcome, usage, draft, Map.of());
         }

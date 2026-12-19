@@ -68,12 +68,21 @@ public class AiFilterController {
 
     @PostMapping("/parse")
     public ResultWrapper<?> parse(@RequestBody Map<String, Object> input) {
-        if (!input.keySet().equals(Set.of("resource", "text", "version", "remote"))
+        boolean followUp = input.containsKey("current");
+        var keys = followUp ? Set.of("resource", "text", "version", "remote", "current")
+                : Set.of("resource", "text", "version", "remote");
+        if (!input.keySet().equals(keys)
                 || !(input.get("resource") instanceof String resource)
                 || !(input.get("text") instanceof String text) || text.isBlank() || text.length() > 300
                 || !(input.get("version") instanceof Integer version) || version < 0
                 || !(input.get("remote") instanceof Boolean remote))
             throw new ServiceException(50181, "请提供 1 至 300 字的查询描述并确认模型状态");
-        return ResultWrapper.getSuccessResultWrapper(models.filter(text.strip(), version, remote, authorize(resource)));
+        var schema = authorize(resource);
+        if (followUp) {
+            if (!(input.get("current") instanceof Map<?, ?> current))
+                throw new ServiceException(50181, "请提供已生效的筛选条件");
+            schema = schema.withCurrent(current);
+        }
+        return ResultWrapper.getSuccessResultWrapper(models.filter(text.strip(), version, remote, schema));
     }
 }

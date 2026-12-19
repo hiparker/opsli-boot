@@ -48,6 +48,88 @@ class AiFilterTest {
             assertFalse(FilterSchema.supported(key,"LIKE","text",""));
     }
 
+    @Test void mergeOnlyExplicitChangesAndCheckFinalRange() {
+        var base = Map.of("buyer_LIKE","星河","issued_BEGIN","2026-12-01","issued_END","2026-12-31");
+        var follow = schema.withCurrent(base);
+        assertFalse(follow.guide().contains("星河"));
+        assertEquals("星河", TableDraft.JSON.readTree(follow.input("换到十一月")).at("/current/buyer_LIKE").asString());
+        assertEquals("查询", schema.input("查询"));
+        assertEquals(Map.of("buyer_LIKE","星河","issued_BEGIN","2026-11-01","issued_END","2026-11-30"),
+                follow.parse(TableDraft.JSON.readTree("""
+                        {"issued_BEGIN":"2026-11-01","issued_END":"2026-11-30"}
+                        """)));
+        assertEquals(Map.of("buyer_LIKE","星河","price_BEGIN","0"), follow.parse(TableDraft.JSON.readTree("""
+                {"issued_END":null,"issued_BEGIN":null,"price_BEGIN":"0"}
+                """)));
+        assertEquals(Map.of(),schema.withCurrent(Map.of("buyer_LIKE","星河"))
+                .parse(TableDraft.JSON.readTree("{\"buyer_LIKE\":null}")));
+        for (String bad : List.of("{}", "{\"price_END\":null}", "{\"issued_END\":\"2026-11-30\"}",
+                "{\"buyer_LIKE\":null,\"tenantId_EQ\":null}", "{\"price_BEGIN\":true}"))
+            assertThrows(ServiceException.class, () -> follow.parse(TableDraft.JSON.readTree(bad)));
+        assertEquals(base, follow.parse(TableDraft.JSON.valueToTree(Map.of("buyer_LIKE","星河"))));
+        assertThrows(ServiceException.class, () -> schema.parse(TableDraft.JSON.readTree("{\"buyer_LIKE\":null}")));
+    }
+
+    @Test void rejectUntrustedContextBeforeConversion() {
+        for (Map<?,?> bad : List.of(Map.of(), Map.of("tenantId_EQ","2"), Map.of("buyer_LIKE", 1),
+                Map.of("buyer_LIKE", List.of("a")), Map.of("buyer_LIKE","a".repeat(129)),
+                Map.of("buyer_LIKE","%"), Map.of("issued_BEGIN","2026-02-29"),
+                Map.of("price_BEGIN","9","price_END","2")))
+            assertThrows(ServiceException.class, () -> schema.withCurrent(bad));
+    }
+
+    @Test void alternativesStayInsideOneDeclaredField() {
+        var base = Map.of("buyer_LIKE",List.of("星河,办公","青禾商贸"));
+        var result = schema.parse(TableDraft.JSON.valueToTree(base));
+        assertEquals(base, result);
+        var follow = schema.withCurrent(result);
+        assertEquals(TableDraft.JSON.valueToTree(base), TableDraft.JSON.readTree(follow.input("只看十二月")).get("current"));
+        assertEquals(base.get("buyer_LIKE"),follow.parse(TableDraft.JSON.valueToTree(
+                Map.of("issued_BEGIN","2026-12-01"))).get("buyer_LIKE"));
+        assertEquals(Map.of(), follow.parse(TableDraft.JSON.readTree("{\"buyer_LIKE\":null}")));
+        for (var bad : List.of(List.of(), List.of("甲"), List.of("甲","甲"), List.of("甲","%"),
+                List.of("甲"," "), List.of("甲",1), List.of("甲",List.of("乙")),
+                List.of("1","2","3","4","5","6","7","8","9"))) {
+            var values = Map.of("buyer_LIKE",bad);
+            assertThrows(ServiceException.class, () -> schema.parse(TableDraft.JSON.valueToTree(values)));
+            assertThrows(ServiceException.class, () -> schema.withCurrent(values));
+        }
+        for (String key : List.of("or","issued_END","price_BEGIN","tenantId_EQ","sql"))
+            assertThrows(ServiceException.class, () -> schema.parse(TableDraft.JSON.valueToTree(
+                    Map.of(key,List.of("1","2")))));
+    }
+
+    @Test void numericEqualityUsesDeclaredTypeEvenForOlderDictionaryFields() {
+        var numeric = new FilterSchema(new String[]{"state:EQ:integer:状态","amount:EQ:number:金额","day:EQ:date:日期"});
+        var values = Map.of("state_EQ",List.of("0","1"),"amount_EQ",List.of("0","9.99"));
+        assertEquals(values,numeric.parse(TableDraft.JSON.valueToTree(values)));
+        assertEquals(values,numeric.withCurrent(values).parse(TableDraft.JSON.valueToTree(values)));
+        for (var invalid : List.of(Map.of("state_EQ",List.of("0","0.5")),
+                Map.of("amount_EQ",List.of("1","2e7")),Map.of("day_EQ",List.of("2026-12-01","2026-12-02"))))
+            assertThrows(ServiceException.class, () -> numeric.parse(TableDraft.JSON.valueToTree(invalid)));
+    }
+
+    @Test void dictionaryAlternativesUseCurrentOptionsOnly() {
+        var a = new DictWrapper();
+        a.setDictName("待核验");
+        a.setDictValue("P");
+        var b = new DictWrapper();
+        b.setDictName("已核验");
+        b.setDictValue("Y");
+        try (var dict = mockStatic(DictUtil.class)) {
+            dict.when(() -> DictUtil.getDictList("tdict_demo")).thenReturn(List.of(a,b));
+            var options = Map.of("state_EQ",List.of("P","Y"));
+            assertEquals(options,schema.parse(TableDraft.JSON.valueToTree(Map.of("state_EQ",List.of("待核验","已核验")))));
+            dict.verify(() -> DictUtil.getDictList("tdict_demo"),times(1));
+            assertFalse(schema.withCurrent(options).input("继续").contains("已核验"));
+            var add = schema.withCurrent(Map.of("state_EQ","P"));
+            assertEquals(options,add.parse(TableDraft.JSON.valueToTree(Map.of("state_EQ",List.of("P","已核验")))));
+            assertThrows(ServiceException.class, () -> add.parse(TableDraft.JSON.valueToTree(Map.of("state_EQ","Y"))));
+            dict.when(() -> DictUtil.getDictList("tdict_demo")).thenReturn(List.of(a));
+            assertThrows(ServiceException.class, () -> schema.withCurrent(options));
+        }
+    }
+
     @Test void resolveOnlyCurrentDictionaryWithoutSendingOptions() {
         var value = new DictWrapper();
         value.setDictName("待核验");
@@ -55,6 +137,14 @@ class AiFilterTest {
         try (var dict = mockStatic(DictUtil.class)) {
             dict.when(() -> DictUtil.getDictList("tdict_demo")).thenReturn(List.of(value));
             assertFalse(schema.guide().contains("待核验"));
+            var follow = schema.withCurrent(Map.of("state_EQ","P"));
+            assertFalse(follow.input("只看星河").contains("待核验"));
+            assertEquals(Map.of("state_EQ","P","buyer_LIKE","星河"),
+                    follow.parse(TableDraft.JSON.valueToTree(Map.of("buyer_LIKE","星河"))));
+            assertThrows(ServiceException.class, () -> schema.withCurrent(Map.of("state_EQ","其他租户")));
+            dict.when(() -> DictUtil.getDictList("tdict_demo")).thenReturn(List.of());
+            assertThrows(ServiceException.class, () -> schema.withCurrent(Map.of("state_EQ","P")));
+            dict.when(() -> DictUtil.getDictList("tdict_demo")).thenReturn(List.of(value));
             assertEquals("P", schema.parse(TableDraft.JSON.readTree("{\"state_EQ\":\"待核验\"}")).get("state_EQ"));
             assertThrows(ServiceException.class, () -> schema.parse(TableDraft.JSON.readTree("{\"state_EQ\":\"其他\"}")));
         }
@@ -84,8 +174,19 @@ class AiFilterTest {
         var extra = new java.util.HashMap<>(input);
         extra.put("fields", List.of("tenantId"));
         assertThrows(ServiceException.class, () -> controller.parse(extra));
+        var follow = new java.util.HashMap<>(input);
+        for (var bad : List.of(List.of("a"), Map.of("tenantId_EQ","3"), Map.of("buyer_LIKE", " "))) {
+            follow.put("current", bad);
+            assertThrows(ServiceException.class, () -> controller.parse(follow));
+        }
+        follow.put("current", Map.of("buyer_LIKE","甲"));
+        context.setAuthentication(new TestingAuthenticationToken("a","", "other_select"));
+        assertThrows(AccessDeniedException.class, () -> controller.parse(follow));
         verifyNoInteractions(models);
+        context.setAuthentication(new TestingAuthenticationToken("b","", "biz_invoice_select"));
         controller.parse(input);
         verify(models).filter(eq("查询甲"),eq(0),eq(false),any(FilterSchema.class));
+        controller.parse(follow);
+        verify(models).filter(eq("查询甲"),eq(0),eq(false),argThat(v -> v.input("查").contains("current")));
     }
 }

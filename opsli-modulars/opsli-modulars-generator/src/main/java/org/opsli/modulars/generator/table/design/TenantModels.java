@@ -247,13 +247,16 @@ public class TenantModels {
     }
 
     public Map<String, String> matchHeaders(int version, boolean remote, HeaderMapping mapping) {
-        return invoke(mapping.input(), remote ? Destination.REMOTE : Destination.LOCAL, version, null, false,
+        var values = invoke(mapping.input(), remote ? Destination.REMOTE : Destination.LOCAL, version, null, false,
                 mapping).reply.filters();
+        var headers = new java.util.LinkedHashMap<String, String>();
+        values.forEach((key, value) -> headers.put(key, String.class.cast(value)));
+        return headers;
     }
 
-    public Map<String, String> filter(String text, int version, boolean remote, FilterSchema schema) {
-        return invoke(text, remote ? Destination.REMOTE : Destination.LOCAL, version, null, false,
-                Objects.requireNonNull(schema)).reply.filters();
+    public Map<String, ?> filter(String text, int version, boolean remote, FilterSchema schema) {
+        return invoke(schema.input(text), remote ? Destination.REMOTE : Destination.LOCAL, version, null, false,
+                schema).reply.filters();
     }
 
     private Invocation invoke(String description, Destination expected, Integer version,

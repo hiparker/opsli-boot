@@ -391,6 +391,42 @@ class TenantModelsTest {
         }
     }
 
+    @Test void followUpSendsOnlyApprovedValuesAndRequestOnce() throws Exception {
+        var received = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/chat/completions", exchange -> {
+            received.add(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            var patch = "{\"buyer_LIKE\":null,\"code_LIKE\":[\"AI330\",\"AI331\"],\"issued_BEGIN\":\"2026-11-01\"}";
+            var body = TableDraft.JSON.writeValueAsBytes(Map.of("choices", List.of(Map.of("message", Map.of("content", patch)))));
+            exchange.sendResponseHeaders(200,body.length);
+            try (var out = exchange.getResponseBody()) { out.write(body); }
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1/chat/completions";
+            var service = new TenantModels(new LocalDesignModel(url,"mock","",""),db,credentials);
+            service.save(new Setting("mock",true,5,1,0));
+            source.setTenantId("42");
+            var base = Map.of("buyer_LIKE",List.of("星河办公","青禾商贸"),"code_LIKE","AI330");
+            var follow = new FilterSchema(new String[]{"buyer:LIKE:text:购方","issued:RANGE:date:开票日期",
+                    "code:LIKE:text:发票号"}).withCurrent(base);
+            String text = "不限购方，从十一月起，发票号包含 AI330 或 AI331";
+            assertEquals(Map.of("code_LIKE",List.of("AI330","AI331"),"issued_BEGIN","2026-11-01"),service.filter(text,1,false,follow));
+            assertThrows(ServiceException.class, () -> service.filter(text,1,false,follow));
+            assertEquals(1, received.size());
+            var messages = TableDraft.JSON.readTree(received.getFirst()).get("messages");
+            assertEquals(2, messages.size());
+            assertFalse(messages.get(0).get("content").asString().contains("星河办公"));
+            assertEquals(TableDraft.JSON.valueToTree(Map.of("current",base,"request",text)),
+                    TableDraft.JSON.readTree(messages.get(1).get("content").asString()));
+            var logs = db.queryForList("select * from gen_ai_call where purpose='FILTER'");
+            assertEquals(1, logs.size());
+            assertFalse(logs.toString().contains("AI330") || logs.toString().contains(text));
+        } finally {
+            server.stop(0);
+        }
+    }
+
     @Test void businessFilterUsesOnePlatformCallWithoutDesignPrivilegesOrStoredText() throws Exception {
         var calls = new java.util.concurrent.atomic.AtomicInteger();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);

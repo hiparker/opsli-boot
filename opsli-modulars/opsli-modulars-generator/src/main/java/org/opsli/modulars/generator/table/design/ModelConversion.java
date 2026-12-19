@@ -8,5 +8,5 @@ interface ModelConversion {
     String purpose();
     String failure();
     String guide();
-    Map<String,String> parse(JsonNode result);
+    Map<String,?> parse(JsonNode result);
 }
