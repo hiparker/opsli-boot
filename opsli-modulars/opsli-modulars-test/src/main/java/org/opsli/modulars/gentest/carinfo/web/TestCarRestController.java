@@ -47,6 +47,9 @@ import java.util.Optional;
  */
 @Tag(name = TestCarRestApi.TITLE)
 @Slf4j
+@org.opsli.common.annotation.SmartImport({"carName","carType","carBrand","produceData","izUsable"})
+@org.opsli.common.annotation.AiFilter({"carName:EQ:text:汽车名称", "carType:LIKE:text:车型",
+        "carBrand:LIKE:text:品牌", "produceData:RANGE:date:生产日期"})
 @ApiRestController("/{ver}/gentest/carinfo")
 public class TestCarRestController extends BaseRestController<TestCar, TestCarModel, ITestCarService>
     implements TestCarRestApi {

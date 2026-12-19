@@ -102,4 +102,27 @@ class RelationTemplateTest {
                 "requireDetail(owner, row.getId(), true)", "requireDetail(owner, id, true)", "owner.equals(row.getOrderId())",
                 "hasAuthority('sales_orders_select') and hasAuthority('sales_orders_delete')");
     }
+
+    @Test
+    void onlyDeclaredMainFiltersAreRegisteredInBothTemplates() {
+        parent.getModel().setTableHumpName("Invoice");
+        parent.setChild(null);
+        var buyer = column("buyer", false);
+        buyer.setFieldHumpName("buyer");
+        buyer.setFieldComments("购方");
+        buyer.setQueryType("LIKE");
+        var secret = column("api_key", false);
+        secret.setFieldHumpName("apiKey");
+        secret.setQueryType("LIKE");
+        parent.getModel().setColumnList(List.of(buyer,secret));
+        for (String id : TenantTemplate.REACT) {
+            parent.setTemplateId(id);
+            var files = new ArrayList<>(List.of(new CodePreview.Source("web/InvoiceRestController.java", "@ApiRestController(")));
+            ReactTemplate.register(parent, files);
+            assertThat(files.getFirst().content()).contains("SmartImport({\"buyer\"})", "buyer:LIKE:text:购方").doesNotContain("apiKey");
+            var kv = com.jfinal.kit.Kv.create();
+            ReactTemplate.bind(kv, parent);
+            assertThat(kv.getStr("reactResource")).contains("\"smartImport\":true", "\"aiFilter\":[\"buyer\"]");
+        }
+    }
 }

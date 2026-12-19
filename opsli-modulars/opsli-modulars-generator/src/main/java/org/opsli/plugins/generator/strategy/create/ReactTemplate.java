@@ -5,11 +5,35 @@ import com.jfinal.kit.Kv;
 import org.opsli.modulars.generator.column.wrapper.GenTableColumnModel;
 import org.opsli.modulars.generator.logs.wrapper.GenBuilderModel;
 
+import org.opsli.modulars.generator.table.design.FilterSchema;
+
 import java.util.*;
 
 /** React 模板只接收序列化后的元数据，注释和标题不能拼成可执行代码。 */
 final class ReactTemplate {
     private ReactTemplate() {}
+
+    static void register(GenBuilderModel data, List<CodePreview.Source> files) {
+        if (!TenantTemplate.REACT.contains(Objects.toString(data.getTemplateId(), ""))) return;
+        Kv kv = Kv.create();
+        resource(kv, data, false);
+        List<String> declarations = kv.getAs("aiDeclarations");
+        List<String> imports = kv.getAs("importFields");
+        if (declarations.isEmpty() && imports.isEmpty()) return;
+        String suffix = "/" + data.getModel().getTableHumpName() + "RestController.java";
+        for (int i = 0; i < files.size(); i++) {
+            var file = files.get(i);
+            if (!file.path().endsWith(suffix) || !file.content().contains("@ApiRestController(")) continue;
+            String annotation = declarations.isEmpty() ? "" : "@org.opsli.common.annotation.AiFilter({\"" + String.join("\", \"", declarations) + "\"})\n";
+            if (!imports.isEmpty()) {
+                annotation += "@org.opsli.common.annotation.SmartImport({\"" + String.join("\", \"", imports) + "\"})\n";
+            }
+            files.set(i, new CodePreview.Source(file.path(),
+                    file.content().replace("@ApiRestController(", annotation + "@ApiRestController(")));
+            return;
+        }
+        throw new IllegalArgumentException("未找到可注册 AI 筛选的列表控制器，请检查内置模板");
+    }
 
     static void bind(Kv kv, GenBuilderModel data) {
         var resource = resource(kv, data, false);
@@ -34,6 +58,8 @@ final class ReactTemplate {
         }
         String path = sub.isEmpty() ? module : module + "/" + sub;
         List<Map<String, Object>> fields = new ArrayList<>();
+        Map<String, String> declarations = new LinkedHashMap<>();
+        List<String> imports = new ArrayList<>();
         List<String> columns = new ArrayList<>();
         StringBuilder model = new StringBuilder("export interface Entity {\n  id?: string\n  version?: number\n");
         Set<String> seen = new HashSet<>(List.of("id", "version"));
@@ -77,6 +103,24 @@ final class ReactTemplate {
             else if (validators.contains("IS_INTEGER")) field.put("rule", "integer");
             if (!detail && visible && col.getQueryType() != null && !col.getQueryType().isBlank()) {
                 field.put("filter", col.getQueryType());
+                String type = switch (javaType) {
+                    case "Integer", "Long", "Short", "int", "long" -> "integer";
+                    case "Double", "Float", "BigDecimal" -> "number";
+                    default -> "textarea".equals(kind) ? "text" : kind;
+                };
+                String dict = Objects.toString(col.getDictTypeCode(), "");
+                String label = field.get("label").toString();
+                if (FilterSchema.supported(key, col.getQueryType(), type, dict)
+                        && !label.matches(".*(密码|口令|密钥|令牌|凭证|身份证|租户).*")) {
+                    if (!label.matches("[\\p{IsHan}a-zA-Z0-9_ ()（）-]{1,64}")) label = key;
+                    declarations.put(key, String.join(":", key, col.getQueryType(), type, label)
+                            + ("select".equals(type) ? ":" + dict : ""));
+                }
+            }
+            if (!detail && editable && FilterSchema.supported(key, "EQ", "text", "")
+                    && !key.matches("(?i)createTime|updateTime|orgIds|ts|izManual|encryptData")
+                    && !field.get("label").toString().matches(".*(密码|口令|密钥|令牌|凭证|租户).*")) {
+                imports.add(key);
             }
             fields.add(field);
         }
@@ -89,6 +133,16 @@ final class ReactTemplate {
         resource.put("excel", true);
         resource.put("fields", fields);
         resource.put("columns", columns);
+        if (declarations.size() > 64) declarations.clear();
+        if (imports.size() > 64) imports.clear();
+        kv.set("importFields", List.copyOf(imports));
+        if (!imports.isEmpty() && TenantTemplate.REACT.contains(Objects.toString(data.getTemplateId(), ""))) {
+            resource.put("smartImport", true);
+        }
+        kv.set("aiDeclarations", List.copyOf(declarations.values()));
+        if (!declarations.isEmpty() && TenantTemplate.REACT.contains(Objects.toString(data.getTemplateId(), ""))) {
+            resource.put("aiFilter", List.copyOf(declarations.keySet()));
+        }
         return resource;
     }
 }

@@ -10,7 +10,7 @@ import java.util.Set;
 final class TenantTemplate {
     private TenantTemplate() {}
 
-    private static final Set<String> REACT = Set.of("2050101000000000100", "2050101000000000200");
+    static final Set<String> REACT = Set.of("2050101000000000100", "2050101000000000200");
     private static final String SERVICE = "org.opsli.core.base.service.impl.TenantCrudServiceImpl";
 
     static boolean enabled(GenBuilderModel data) {

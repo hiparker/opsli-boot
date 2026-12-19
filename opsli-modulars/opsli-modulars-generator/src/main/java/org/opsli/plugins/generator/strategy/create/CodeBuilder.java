@@ -110,6 +110,7 @@ public enum CodeBuilder {
             TenantTemplate.apply(builder, sources);
             if (builder.getChild() != null) TenantTemplate.apply(builder.getChild(), sources);
         }
+        ReactTemplate.register(builder, sources);
         return CodePreview.from(time.format(CodePreview.FORMAT), sources);
     }
 
