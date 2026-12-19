@@ -89,6 +89,7 @@ public enum CodeBuilder {
 
     public CodePreview render(GenBuilderModel model, String stamp) {
         LocalDateTime time = CodePreview.renderTime(stamp);
+        boolean tenant = TenantTemplate.validate(model);
         if (model.getChild() != null) {
             RelationTemplate.validate(model);
             GeneratorHandleUtil.handleData(model.getChild(), EXCLUDE_FIELDS);
@@ -104,6 +105,10 @@ public enum CodeBuilder {
             var children = templates.stream().filter(t -> "0".equals(t.getType()))
                     .map(t -> createCode(builder.getChild(), t, time)).toList();
             RelationTemplate.combine(builder, sources, children);
+        }
+        if (tenant) {
+            TenantTemplate.apply(builder, sources);
+            if (builder.getChild() != null) TenantTemplate.apply(builder.getChild(), sources);
         }
         return CodePreview.from(time.format(CodePreview.FORMAT), sources);
     }

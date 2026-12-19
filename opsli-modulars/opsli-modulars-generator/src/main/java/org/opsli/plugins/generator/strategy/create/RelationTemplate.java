@@ -96,14 +96,28 @@ final class RelationTemplate {
 
                 @Override
                 @Transactional(rollbackFor = Exception.class)
+                public boolean delete(@P@Model model) {
+                    return model != null && delete(model.getId());
+                }
+
+                @Override
+                @Transactional(rollbackFor = Exception.class)
+                public boolean deleteAll(java.util.Collection<@P@Model> models) {
+                    return models != null && deleteAll(models.stream().map(@P@Model::getId).toArray(String[]::new));
+                }
+
+                @Override
+                @Transactional(rollbackFor = Exception.class)
                 public boolean deleteAll(String[] ids) {
                     if (ids == null || ids.length == 0) return false;
                     var rows = findList(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<@P@>()
                             .select("id").in("id", (Object[]) ids).orderByAsc("id").last("FOR UPDATE"));
-                    if (rows.size() != java.util.Arrays.stream(ids).distinct().count())
+                    if (!rows.stream().map(@P@::getId).collect(java.util.stream.Collectors.toSet())
+                            .equals(new java.util.HashSet<>(java.util.Arrays.asList(ids))))
                         throw new org.opsli.common.exception.ServiceException(50150, "主记录不存在或不可访问");
-                    if (details.selectCount(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<@PKG@.entity.@C@>()
-                            .in("@FK@", (Object[]) ids)) > 0)
+                    // 先锁主表，再以当前读检查所有有效明细，避免沿用事务中较早的快照。
+                    if (!details.selectList(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<@PKG@.entity.@C@>()
+                            .select("id").in("@FK@", (Object[]) ids).last("LIMIT 1 FOR UPDATE")).isEmpty())
                         throw new org.opsli.common.exception.ServiceException(50151, "请先删除关联明细");
                     return super.deleteAll(ids);
                 }
@@ -135,13 +149,25 @@ final class RelationTemplate {
                 private void requireParent(String owner, boolean lock) {
                     var query = new QueryWrapper<@P@>().select("id").eq("id", owner);
                     if (lock) query.last("FOR UPDATE");
-                    if (parents.findList(query).isEmpty()) throw new ServiceException(50150, "主记录不存在或不可访问");
+                    var rows = parents.findList(query);
+                    if (rows.isEmpty() || !owner.equals(rows.getFirst().getId()))
+                        throw new ServiceException(50150, "主记录不存在或不可访问");
                 }
 
-                private void requireDetail(String owner, String id) {
-                    if (id == null || IService.findList(new QueryWrapper<@C@>().select("id")
-                            .eq("@FK@", owner).eq("id", id).last("FOR UPDATE")).isEmpty())
+                // 禁用基类按任意 id 预载的模型，所有查询都须带上主记录。
+                @Override
+                public @C@Model get(String id) {
+                    return null;
+                }
+
+                private @C@ requireDetail(String owner, String id, boolean lock) {
+                    if (id == null || id.isBlank()) throw new ServiceException(50150, "缺少明细编号");
+                    var query = new QueryWrapper<@C@>().eq("@FK@", owner).eq("id", id);
+                    if (lock) query.select("id").last("FOR UPDATE");
+                    var rows = IService.findList(query);
+                    if (rows.isEmpty() || !id.equals(rows.getFirst().getId()))
                         throw new ServiceException(50150, "明细不存在或不属于当前主记录");
+                    return rows.getFirst();
                 }
 
                 @GetMapping("/findPage")
@@ -157,10 +183,7 @@ final class RelationTemplate {
                 @PreAuthorize("hasAuthority('@PERM@_select')")
                 public ResultWrapper<?> detail(@PathVariable String owner, @RequestParam String id) {
                     requireParent(owner, false);
-                    var query = new QueryWrapper<@C@>().eq("id", id).eq("@FK@", owner);
-                    var rows = IService.findList(query);
-                    if (rows.isEmpty()) throw new ServiceException(50150, "明细不存在或不属于当前主记录");
-                    return ResultWrapper.getSuccessResultWrapper(rows.getFirst());
+                    return ResultWrapper.getSuccessResultWrapper(requireDetail(owner, id, false));
                 }
 
                 @PostMapping("/insert")
@@ -171,8 +194,9 @@ final class RelationTemplate {
                     requireParent(owner, true);
                     if (!owner.equals(row.get@KEY@())) throw new ServiceException(50150, "明细归属与主记录不符");
                     row.set@KEY@(owner);
+                    row.setIzManual(false);
                     row.setVersion(null);
-                    IService.insert(row);
+                    if (IService.insert(row) == null) throw new ServiceException(50150, "明细新增失败");
                     return ResultWrapper.getSuccessResultWrapperByMsg("新增成功");
                 }
 
@@ -182,9 +206,10 @@ final class RelationTemplate {
                 public ResultWrapper<?> update(@PathVariable String owner, @RequestBody @C@Model row) {
                     demoError();
                     requireParent(owner, true);
-                    requireDetail(owner, row.getId());
+                    requireDetail(owner, row.getId(), true);
                     if (!owner.equals(row.get@KEY@())) throw new ServiceException(50150, "明细归属与主记录不符");
                     row.set@KEY@(owner);
+                    row.setIzManual(false);
                     IService.update(row);
                     return ResultWrapper.getSuccessResultWrapperByMsg("修改成功");
                 }
@@ -195,8 +220,8 @@ final class RelationTemplate {
                 public ResultWrapper<?> del(@PathVariable String owner, @RequestParam String id) {
                     demoError();
                     requireParent(owner, true);
-                    requireDetail(owner, id);
-                    IService.delete(id);
+                    requireDetail(owner, id, true);
+                    if (!IService.delete(id)) throw new ServiceException(50150, "明细删除失败");
                     return ResultWrapper.getSuccessResultWrapperByMsg("删除成功");
                 }
             }

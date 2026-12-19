@@ -39,7 +39,7 @@ final class ReactTemplate {
         Set<String> seen = new HashSet<>(List.of("id", "version"));
         for (GenTableColumnModel col : data.getModel().getColumnList()) {
             String key = col.getFieldHumpName();
-            if (!seen.add(key)) continue;
+            if ("tenantId".equals(key) || !seen.add(key)) continue;
             if (!key.matches("[a-zA-Z_]\\w*") || "__proto__".equals(key)) {
                 throw new IllegalArgumentException("无效字段名");
             }

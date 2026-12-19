@@ -6,6 +6,7 @@ import org.opsli.modulars.generator.column.wrapper.GenTableColumnModel;
 import org.opsli.modulars.generator.logs.wrapper.GenBuilderModel;
 import org.opsli.modulars.generator.table.wrapper.GenTableAndColumnModel;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.*;
@@ -40,6 +41,23 @@ class RelationTemplateTest {
     }
 
     @Test
+    void tenantProtectionMustMatchForBothTables() {
+        assertThat(TenantTemplate.validate(parent)).isFalse();
+        var owner = column("tenant_id", false);
+        parent.getModel().setColumnList(List.of(column("id", true), owner));
+        assertThatThrownBy(() -> TenantTemplate.validate(parent)).isInstanceOf(ServiceException.class);
+        parent.getChild().getModel().setColumnList(List.of(fk, column("tenant_id", false)));
+        assertThat(TenantTemplate.validate(parent)).isTrue();
+        assertThat(owner.getIzShowForm()).isEqualTo("0");
+        assertThat(owner.getIzShowList()).isEqualTo("0");
+        parent.setChild(null);
+        assertThat(TenantTemplate.validate(parent)).isTrue();
+        assertThatThrownBy(() -> TenantTemplate.apply(parent, List.of())).isInstanceOf(ServiceException.class);
+        owner.setFieldType("decimal");
+        assertThatThrownBy(() -> TenantTemplate.validate(parent)).isInstanceOf(ServiceException.class);
+    }
+
+    @Test
     void ownerIsNotEditable() {
         RelationTemplate.validate(parent);
         assertThat(fk.getIzShowForm()).isEqualTo("0");
@@ -64,5 +82,24 @@ class RelationTemplateTest {
         parent.setTemplateId("2050101000000000200");
         fk.setIzPk("1");
         assertThatThrownBy(() -> RelationTemplate.validate(parent)).isInstanceOf(ServiceException.class);
+    }
+
+    @Test
+    void guardsEveryDeleteOverloadAndScopesAllDetailOperations() {
+        parent.getModel().setTableHumpName("Invoice");
+        parent.getChild().getModel().setTableHumpName("Line");
+        fk.setFieldHumpName("orderId");
+        RelationTemplate.validate(parent);
+        var files = new ArrayList<>(List.of(new CodePreview.Source("service/InvoiceServiceImpl.java", "class InvoiceServiceImpl {}")));
+        var children = List.of("Line.java", "LineModel.java", "LineMapper.java", "LineMapper.xml", "ILineService.java",
+                "LineServiceImpl.java", "LineRestApi.java", "LineRestController.java").stream()
+                .map(name -> new CodePreview.Source("detail/" + name, "")).toList();
+        RelationTemplate.combine(parent, files, children);
+        assertThat(files.getFirst().content()).contains("delete(InvoiceModel model)", "deleteAll(java.util.Collection<InvoiceModel>",
+                "orderByAsc(\"id\")", "LIMIT 1 FOR UPDATE", "请先删除关联明细");
+        assertThat(files).noneMatch(file -> file.path().endsWith("LineRestApi.java"));
+        assertThat(files.getLast().content()).contains("details/{owner}", "requireDetail(owner, id, false)",
+                "requireDetail(owner, row.getId(), true)", "requireDetail(owner, id, true)", "owner.equals(row.getOrderId())",
+                "hasAuthority('sales_orders_select') and hasAuthority('sales_orders_delete')");
     }
 }
