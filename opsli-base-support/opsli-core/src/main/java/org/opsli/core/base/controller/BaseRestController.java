@@ -175,6 +175,11 @@ public abstract class BaseRestController <T extends BaseEntity, E extends ApiWra
         return resultVo;
     }
 
+    /** 在实际控制器实例上解析原有模型及分批保存钩子，不增加通用 HTTP 映射。 */
+    public SmartExcel<E> smartExcel(String[] keys) {
+        return new SmartExcel<>(this, keys);
+    }
+
     protected Class<? extends E> importType() {
         return IService.getModelClass();
     }

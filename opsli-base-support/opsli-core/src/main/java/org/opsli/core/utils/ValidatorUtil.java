@@ -217,6 +217,15 @@ public final class ValidatorUtil {
     /**
      * 验证单个字段
      */
+    public static void verifyField(Object obj, String fieldName) {
+        for (var metadata : getFieldMetadata(obj.getClass())) {
+            if (metadata.field.getName().equals(fieldName)) {
+                validateField(obj, metadata);
+                return;
+            }
+        }
+    }
+
     private static void validateField(Object obj, FieldMetadata metadata) {
         Object fieldValue = ReflectUtil.getFieldValue(obj, metadata.field);
 
