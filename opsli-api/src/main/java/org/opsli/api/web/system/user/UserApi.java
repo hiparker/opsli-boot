@@ -54,6 +54,10 @@ public interface UserApi {
     @GetMapping("/getInfo")
     ResultWrapper<UserInfo> getInfo(HttpServletRequest request);
 
+    /** 当前登录身份的角色和所属组织名称 */
+    @GetMapping("/getProfileNames")
+    ResultWrapper<UserProfileNames> getProfileNames();
+
     /**
      * 当前登陆用户信息
      *

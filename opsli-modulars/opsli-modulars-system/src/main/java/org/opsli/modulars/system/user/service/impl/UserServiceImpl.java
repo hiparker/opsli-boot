@@ -82,6 +82,11 @@ public class UserServiceImpl extends CrudServiceImpl<UserMapper, SysUser, UserMo
     private final PasswordEncoder passwordEncoder;
 
     @Override
+    public UserProfileNames getProfileNames(String userId) {
+        return new UserProfileNames(mapper.profileRoleNames(userId), mapper.profileOrgNames(userId));
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public UserModel insert(UserModel model) {
         return createUser(model, true);

@@ -36,6 +36,10 @@ import java.util.List;
 @Mapper
 public interface UserMapper extends BaseMapper<SysUser> {
 
+    List<String> profileRoleNames(@Param("userId") String userId);
+
+    List<String> profileOrgNames(@Param("userId") String userId);
+
 
     /**
      * 修改密码

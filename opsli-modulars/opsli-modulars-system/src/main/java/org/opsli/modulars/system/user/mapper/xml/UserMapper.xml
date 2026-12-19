@@ -2,6 +2,31 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="org.opsli.modulars.system.user.mapper.UserMapper">
 
+    <!-- 租户管理员可绑定平台维护的默认租户角色，仍须有实际角色关联。 -->
+    <select id="profileRoleNames" resultType="String">
+        select trim(r.role_name)
+        from sys_user u
+        join sys_user_role_ref ref on ref.user_id = u.id
+        join sys_role r on r.id = ref.role_id
+        where u.id = #{userId} and u.deleted = '0' and r.deleted = '0'
+          and (r.tenant_id = u.tenant_id or (u.iz_tenant_admin = '1' and r.tenant_id = '0' and r.label = '1'))
+          and trim(r.role_name) != ''
+        group by trim(r.role_name)
+        order by max(ref.iz_def) desc, min(r.id)
+    </select>
+
+    <!-- 可管理范围和本人归属不同，个人中心只展示直接关联的组织。 -->
+    <select id="profileOrgNames" resultType="String">
+        select trim(o.org_name)
+        from sys_user u
+        join sys_user_org_ref ref on ref.user_id = u.id
+        join sys_org o on o.id = ref.org_id and o.tenant_id = u.tenant_id
+        where u.id = #{userId} and u.deleted = '0' and o.deleted = '0'
+          and trim(o.org_name) != ''
+        group by trim(o.org_name)
+        order by max(ref.iz_def) desc, min(o.id)
+    </select>
+
     <!-- 数据库字段 -->
     <sql id="columns">
 		a.id as id,

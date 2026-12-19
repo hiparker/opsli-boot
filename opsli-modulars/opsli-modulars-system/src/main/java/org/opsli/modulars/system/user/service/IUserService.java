@@ -32,6 +32,8 @@ public interface IUserService extends CrudServiceInterface<SysUser, UserModel> {
 
     void insertImported(UserModel model);
 
+    UserProfileNames getProfileNames(String userId);
+
     /**
      * 根据 用户名 获得当前用户
      * @param username 用户名

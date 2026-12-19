@@ -92,6 +92,12 @@ public class UserRestController extends BaseRestController<SysUser, UserModel, I
         return this.getInfoById(currUser.getId());
     }
 
+    @Operation(summary = "当前身份的角色和所属组织名称")
+    @Override
+    public ResultWrapper<UserProfileNames> getProfileNames() {
+        return ResultWrapper.getSuccessResultWrapper(IService.getProfileNames(UserUtil.getUser().getId()));
+    }
+
     /**
      * 当前登陆用户信息 By Id
      * @return ResultWrapper
