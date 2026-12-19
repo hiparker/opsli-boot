@@ -47,8 +47,17 @@ public class TableDesigner {
     }
 
     public TableDraft generate(String description, String mode, Integer version) {
+        return generate(description, mode, version, false);
+    }
+
+    public TableDraft generate(String description, String mode, Integer version, boolean relations) {
         if (description == null || description.length() > 1000 || description.strip().length() < 2)
             throw invalid("请用 2 至 1000 字描述一个业务模块");
+        if (relations) {
+            if (("remote".equals(mode) && version != null && version >= 0) || "model".equals(mode))
+                return model.design(description.strip(), version, "remote".equals(mode));
+            throw invalid("请检查模型配置和版本");
+        }
         if (MULTIPLE.matcher(description).find()) throw invalid("本轮仅支持单表，请分别描述每张表");
         if ("remote".equals(mode) && version != null) return model.generateRemote(description.strip(), version);
         if ("model".equals(mode)) return model.generate(description.strip());

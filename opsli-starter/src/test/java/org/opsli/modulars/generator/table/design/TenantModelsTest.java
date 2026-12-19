@@ -45,7 +45,7 @@ class TenantModelsTest {
                 prompt_tokens BIGINT,completion_tokens BIGINT,total_tokens BIGINT)
                 """);
         db.execute("CREATE TABLE gen_ai_provider(tenant_id VARCHAR PRIMARY KEY,endpoint VARCHAR,sealed_key VARCHAR)");
-        source.setTenantId("41");
+        source.setTenantId("0");
         source.setId("71");
         session = mockStatic(UserUtil.class);
         session.when(UserUtil::getUserBySource).thenReturn(source);
@@ -73,7 +73,7 @@ class TenantModelsTest {
         verify(client, times(1)).invoke("two", 8, "设备登记");
     }
 
-    @Test void tenantSwitchAndStaleVersion() {
+    @Test void platformDevelopersShareSettingsAndSwitchedSessionsAreDenied() {
         assertEquals("hasAuthority('dev_generator_select') and hasAuthority('dev_generator_model')",
                 ModelController.class.getAnnotation(PreAuthorize.class).value());
         assertTrue(models.available());
@@ -83,15 +83,17 @@ class TenantModelsTest {
         models.generate("虚构需求");
         assertEquals(1,models.configuration().usedToday());
         assertThrows(ServiceException.class, () -> models.test(1));
+        source.setId("72");
+        assertEquals(1, models.configuration().usedToday());
+        assertEquals("two", models.configuration().setting().model());
+        source.setTenantId("42");
+        assertThrows(ServiceException.class, models::configuration);
+        assertThrows(ServiceException.class, () -> models.history(7,1));
+        assertThrows(ServiceException.class, () -> models.save(new Setting("one",false,5,20,0)));
+        source.setTenantId("0");
         source.setSwitchTenantId("42");
-        assertEquals(0,models.history(7,1).summary().calls());
-        assertEquals("one",models.configuration().setting().model());
-        assertEquals(0,models.configuration().usedToday());
-        models.save(new Setting("one",false,5,20,0));
-        assertFalse(models.available());
         assertThrows(ServiceException.class, () -> models.generate("虚构需求"));
-        assertEquals(9L,models.test(1).tokens());
-        assertEquals(1,models.history(30,1).summary().tests());
+        assertThrows(ServiceException.class, () -> models.test(1));
         source.setSwitchTenantId(null);
         assertEquals("two",models.configuration().setting().model());
         var history = models.history(1,1);
@@ -99,7 +101,7 @@ class TenantModelsTest {
         assertEquals(0,history.summary().tests());
         assertEquals("71",history.rows().getFirst().operator());
         assertFalse(history.toString().contains("虚构需求"));
-        verify(client,times(2)).invoke(anyString(),anyInt(),anyString());
+        verify(client,times(1)).invoke(anyString(),anyInt(),anyString());
     }
 
     @Test void errorsAreCountedWithoutInventingUsageOrLeakingContent() {
@@ -214,7 +216,7 @@ class TenantModelsTest {
         assertSame(reply.draft(),models.generateRemote("客户管理",2));
         assertEquals(2,models.configuration().usedToday());
         source.setSwitchTenantId("42");
-        assertFalse(models.configuration().keyConfigured());
+        assertThrows(ServiceException.class,models::configuration);
         assertThrows(ServiceException.class, () -> models.generateRemote("虚构",2));
         source.setSwitchTenantId(null);
         models.saveCustom(custom(2,BASE+"/second/v1","replacement"));
@@ -285,13 +287,15 @@ class TenantModelsTest {
         assertEquals(5L,models.history(1,1).summary().tokens());
         assertFalse(models.history(1,1).toString().contains("新增备注"));
         source.setSwitchTenantId("42");
-        models.saveCustom(custom(0,BASE,"fake-credential"));
-        assertThrows(ServiceException.class, () -> models.revise("新增备注",base,1,false));
-        assertEquals(0,models.configuration().usedToday());
+        assertThrows(ServiceException.class, () -> models.saveCustom(custom(0,BASE,"fake-credential")));
+        source.setSwitchTenantId(null);
+        models.saveCustom(custom(1,BASE,"fake-credential"));
+        assertThrows(ServiceException.class, () -> models.revise("新增备注",base,2,false));
+        assertEquals(1,models.configuration().usedToday());
         when(client.revise(java.net.URI.create(BASE+"/v1/chat/completions"),"fake-credential",
                 "sample/model",9,"新增备注",base)).thenReturn(reply);
-        assertSame(base,models.revise("新增备注",base,1,true));
-        assertEquals(1,models.history(1,1).summary().calls());
+        assertSame(base,models.revise("新增备注",base,2,true));
+        assertEquals(2,models.history(1,1).summary().calls());
     }
 
     @Test void lastQuotaIsSharedAcrossInstances() throws Exception {
@@ -317,5 +321,73 @@ class TenantModelsTest {
         }
         assertEquals(1,models.configuration().usedToday());
         verify(client).invoke(anyString(),anyInt(),anyString());
+    }
+
+    @Test void relationDesignAndScopedRevisionsUseOneRequestEach() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var sent = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var answer = new java.util.concurrent.atomic.AtomicReference<String>();
+        var json = TableDraft.JSON;
+        server.createContext("/v1/chat/completions", exchange -> {
+            sent.add(json.readTree(exchange.getRequestBody().readAllBytes()).at("/messages/1/content").asString());
+            var bytes = json.writeValueAsBytes(Map.of("usage", Map.of("total_tokens", 7),
+                    "choices", List.of(Map.of("message", Map.of("content", answer.get())))));
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (var out = exchange.getResponseBody()) { out.write(bytes); }
+        });
+        server.start();
+        try {
+            var url = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1/chat/completions";
+            var service = new TenantModels(new LocalDesignModel(url,"mock","",""),db,credentials);
+            var props = mock(GlobalProperties.class, RETURNS_DEEP_STUBS);
+            when(props.getGenerator().getEnable()).thenReturn(true);
+            var controller = new TableDesignController(new TableDesigner(service)) {{ globalProperties = props; }};
+            var fields = List.of(new TableDraft.Field("status","状态","varchar",false,false,true,true,"status_code",
+                    List.of(new org.opsli.core.utils.TenantDictionary.Option("启用","1"),
+                            new org.opsli.core.utils.TenantDictionary.Option("停用","0"))));
+            var single = new TableDraft("biz_invoice","开票记录",fields);
+            var pair = new TableDraft(single.tableName(),single.comments(),fields,
+                    new TableDraft.Detail("biz_line","明细","invoice_id",fields));
+            var request = Map.<String,Object>of("description","发票主子表","mode","model","relations",true);
+            assertTrue(service.capabilities().relations());
+            assertThrows(ServiceException.class, () -> controller.draft(Map.of("description","发票主子表","mode","model")));
+            assertThrows(ServiceException.class, () -> service.design("旧版本",5,true));
+            assertThrows(ServiceException.class, () -> controller.draft(Map.of("description","发票","mode","remote","relations",true)));
+            assertTrue(sent.isEmpty());
+            answer.set(json.writeValueAsString(single));
+            assertEquals(single, controller.draft(Map.of("description","登记发票","mode","model","relations",true)).getData());
+            assertFalse(json.valueToTree(single).has("detail"));
+            answer.set(json.writeValueAsString(pair));
+            assertEquals(pair, controller.draft(request).getData());
+            assertEquals(2, sent.size());
+            var draft = pair;
+            for (var scope : List.of("detail","main")) {
+                var empty = Map.of("add",List.of(),"remove",List.of(),"update",List.of());
+                var change = Map.of("add",List.of(),"remove",List.of(),"update",List.of(Map.of("name","status","required",true)));
+                answer.set(json.writeValueAsString(Map.of("main",scope.equals("main") ? change : empty,
+                        "detail",scope.equals("detail") ? change : empty)));
+                draft = (TableDraft) controller.revise(Map.of("mode","model","version",0,"draft",
+                        json.convertValue(draft, Map.class),"instruction",scope+" 状态必填")).getData();
+                assertEquals(scope.equals("main"),draft.fields().getFirst().required());
+                assertTrue(draft.detail().fields().getFirst().required());
+                assertEquals(2,draft.detail().fields().getFirst().options().size());
+                assertFalse(sent.getLast().contains("options"));
+                assertFalse(sent.getLast().contains("启用"));
+            }
+            assertTrue(json.readTree(sent.getLast()).at("/draft/detail/fields/0/required").asBoolean());
+            answer.set("""
+                    {"add":[],"remove":["status"],"update":[]}
+                    """);
+            assertThrows(ServiceException.class, () -> service.revise("歧义修改",pair,0,false));
+            answer.set(json.writeValueAsString(pair));
+            assertThrows(ServiceException.class, () -> service.generate("旧客户端"));
+            assertEquals(6,sent.size());
+            var summary = service.history(1,1).summary();
+            assertEquals(6, summary.calls());
+            assertEquals(2, summary.failed());
+            assertEquals(42L, summary.tokens());
+        } finally {
+            server.stop(0);
+        }
     }
 }

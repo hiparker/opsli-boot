@@ -128,6 +128,10 @@ public class UserRestController extends BaseRestController<SysUser, UserModel, I
 
         UserInfo userInfo = WrapperUtil.transformInstance(currUser, UserInfo.class);
         userInfo.setRoles(userRolesByUserId);
+        if (!PlatformAccess.isPlatform(currUser)) {
+            userAllPermsByUserId = userAllPermsByUserId.stream()
+                    .filter(permission -> !PlatformAccess.developerPermission(permission)).toList();
+        }
         userInfo.setPerms(userAllPermsByUserId);
 
         // 数据范围

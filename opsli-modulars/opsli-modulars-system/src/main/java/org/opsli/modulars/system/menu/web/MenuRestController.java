@@ -51,6 +51,7 @@ import org.opsli.core.persistence.querybuilder.QueryBuilder;
 import org.opsli.core.persistence.querybuilder.WebQueryBuilder;
 import org.opsli.core.utils.TreeBuildUtil;
 import org.opsli.core.utils.UserUtil;
+import org.opsli.core.utils.PlatformAccess;
 import org.opsli.modulars.system.menu.entity.SysMenu;
 import org.opsli.modulars.system.menu.service.IMenuService;
 import org.opsli.modulars.system.user.service.IUserRoleRefService;
@@ -103,7 +104,8 @@ public class MenuRestController extends BaseRestController<SysMenu, MenuModel, I
         UserModel user = UserUtil.getUser();
 
         // 获得当前用户菜单
-        List<MenuModel> menuModelList = iUserRoleRefService.getMenuAllListByUserId(user.getId(), label);
+        List<MenuModel> menuModelList = new ArrayList<>(iUserRoleRefService.getMenuAllListByUserId(user.getId(), label));
+        filterDeveloperMenus(menuModelList);
 
         // 这里有坑 如果 为 菜单数据 且 组件(Component)地址为空 不会跳转到主页 也不报错
         // 修复菜单问题导致无法跳转主页
@@ -133,6 +135,7 @@ public class MenuRestController extends BaseRestController<SysMenu, MenuModel, I
 
         // 获得用户 对应菜单
         List<MenuModel> menuModelList = new ArrayList<>(UserUtil.getMenuListByUserId(user.getId()));
+        filterDeveloperMenus(menuModelList);
         // These routes are only implemented by clients that request them. Never modify cached menus.
         if (messageMenu && menuModelList.stream().noneMatch(m -> "/messages".equals(m.getUrl()))) {
             boolean manage = SecurityContextHolder.getContext().getAuthentication().getAuthorities().stream()
@@ -462,6 +465,13 @@ public class MenuRestController extends BaseRestController<SysMenu, MenuModel, I
 
 
     // ==============================
+
+    private static void filterDeveloperMenus(List<MenuModel> menus) {
+        if (!PlatformAccess.isPlatform(UserUtil.getUserBySource())) {
+            menus.removeIf(menu -> PlatformAccess.developerPermission(menu.getPermissions())
+                    || (menu.getComponent() != null && menu.getComponent().contains("modules/generator/")));
+        }
+    }
 
     /**
      * 获得BeanMap集合

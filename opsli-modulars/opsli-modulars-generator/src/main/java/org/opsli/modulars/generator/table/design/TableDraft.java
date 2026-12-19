@@ -1,5 +1,6 @@
 package org.opsli.modulars.generator.table.design;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import org.opsli.common.exception.ServiceException;
 import org.opsli.core.utils.TenantDictionary.Option;
 import tools.jackson.databind.JsonNode;
@@ -14,8 +15,16 @@ import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** 单表草稿只描述业务字段。来自模型和用户编辑的结果经过同一套校验。 */
-public record TableDraft(String tableName, String comments, List<Field> fields) {
+/** 关联键单独描述，不占业务字段。来自模型和用户编辑的结果经过同一套校验。 */
+public record TableDraft(String tableName, String comments, List<Field> fields,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) Detail detail) {
+    public TableDraft(String tableName, String comments, List<Field> fields) {
+        this(tableName, comments, fields, null);
+    }
+
+    private record Main(String tableName, String comments, List<Field> fields) {}
+    public record Detail(String tableName, String comments, String foreignKey, List<Field> fields) {}
+
     public record Field(String name, String label, String type, boolean required,
                         boolean query, boolean inList, boolean inForm, String dictionary, List<Option> options) {
         public Field(String name, String label, String type, boolean required, boolean query,
@@ -54,12 +63,14 @@ public record TableDraft(String tableName, String comments, List<Field> fields) 
                     DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES,
                     DeserializationFeature.FAIL_ON_NULL_CREATOR_PROPERTIES,
                     DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES,
+                    DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY,
                     DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
             .build();
     private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9]*(?:_[a-z0-9]+)*");
     private static final Pattern LABEL = Pattern.compile("[\\p{IsHan}a-zA-Z0-9][\\p{IsHan}a-zA-Z0-9 _（）()·-]{0,59}");
     private static final Set<String> TYPES = Set.of("varchar", "text", "int", "decimal", "date", "datetime");
+    private static final Set<String> RELATION_RESERVED = Set.of("org_ids", "ts");
     private static final Set<String> RESERVED = Set.of("id", "version", "deleted", "delected", "tenant_id",
             "org_id", "org_id_group", "parent_id", "create_by", "create_time", "update_by", "update_time",
             "serial_version_uid", "user_id", "role_id", "permissions", "password", "token", "is_admin",
@@ -74,12 +85,19 @@ public record TableDraft(String tableName, String comments, List<Field> fields) 
         TableDraft draft;
         try {
             JsonNode data = JSON.valueToTree(input);
-            defaults(data.path("fields"));
-            draft = JSON.treeToValue(data, TableDraft.class);
+            if (!(data instanceof ObjectNode root)) throw invalid("缺少草稿");
+            var child = root.remove("detail");
+            defaults(root.path("fields"));
+            var main = JSON.treeToValue(root, Main.class);
+            if (child != null) {
+                if (!child.isObject()) throw invalid("缺少子表");
+                defaults(child.path("fields"));
+            }
+            draft = new TableDraft(main.tableName, main.comments, main.fields,
+                    child == null ? null : JSON.treeToValue(child, Detail.class));
         } catch (RuntimeException ex) {
             throw invalid("草稿格式错误，请检查必填属性、字段类型及额外属性");
         }
-        if (draft == null) throw invalid("请提供单表草稿");
         return draft.validate();
     }
 
@@ -97,17 +115,37 @@ public record TableDraft(String tableName, String comments, List<Field> fields) 
     }
 
     public TableDraft validate() {
-        name(tableName, "表名");
-        label(comments, "表描述");
+        validateTable(tableName, comments, fields, detail == null ? "" : "主表");
+        if (detail == null) return this;
+        validateTable(detail.tableName, detail.comments, detail.fields, "子表");
+        if (tableName.replace("_", "").equals(detail.tableName.replace("_", "")))
+            throw invalid("主子表名转换成 Java 类名后不能相同");
+        name(detail.foreignKey, "子表关联字段");
+        if (RELATION_RESERVED.contains(detail.foreignKey)
+                || detail.fields.stream().anyMatch(f -> property(f.name).equals(property(detail.foreignKey))))
+            throw invalid("子表关联字段与系统字段或业务字段冲突");
+        if (detail.fields.stream().noneMatch(Field::inForm))
+            throw invalid("子表至少需要一个可编辑的业务字段");
+        return this;
+    }
+
+    private static String property(String name) {
+        return name.replaceAll("_(?=[0-9])", "");
+    }
+
+    private static void validateTable(String tableName, String comments, List<Field> fields, String scope) {
+        name(tableName, scope.isEmpty() ? "表名" : scope + "名");
+        label(comments, scope.isEmpty() ? "表描述" : scope + "描述");
         if (fields == null || fields.isEmpty() || fields.size() > 30)
-            throw invalid("请配置 1 至 30 个业务字段");
+            throw invalid(scope + "请配置 1 至 30 个业务字段");
         var names = new HashSet<String>();
         int i = 0;
         for (var field : fields) {
-            String at = "第 " + (++i) + " 行";
+            String at = scope + "第 " + (++i) + " 行";
             if (field == null) throw invalid(at + "缺少字段");
             name(field.name, at + "字段名");
-            if (!names.add(field.name.replaceAll("_(?=[0-9])", ""))) throw invalid(at + "字段名重复");
+            if (!scope.isEmpty() && RELATION_RESERVED.contains(field.name)) throw invalid(at + "字段名为系统保留名");
+            if (!names.add(property(field.name))) throw invalid(at + "字段名重复");
             label(field.label, at + "字段描述");
             if (field.type == null || !TYPES.contains(field.type)) throw invalid(at + "字段类型不支持");
             if (field.query && !field.inList) throw invalid(at + "查询字段需要显示在列表中");
@@ -123,6 +161,5 @@ public record TableDraft(String tableName, String comments, List<Field> fields) 
                 name(field.dictionary, at + "字典编号");
             }
         }
-        return this;
     }
 }

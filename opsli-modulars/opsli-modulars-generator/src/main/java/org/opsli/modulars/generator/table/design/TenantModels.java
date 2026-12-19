@@ -2,7 +2,8 @@ package org.opsli.modulars.generator.table.design;
 
 import org.opsli.common.exception.ServiceException;
 import org.opsli.core.msg.CoreMsg;
-import org.opsli.core.utils.UserUtil;
+import org.opsli.core.utils.PlatformAccess;
+import org.opsli.core.utils.TenantUtil;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -42,19 +43,16 @@ public class TenantModels {
 
     private record Actor(String tenant, String user) {
         static Actor current() {
-            var source = UserUtil.getUserBySource();
-            String tenant = source.getSwitchTenantId();
-            if (tenant == null || tenant.isBlank()) tenant = source.getTenantId();
-            if (tenant == null || tenant.isBlank() || source.getId() == null || source.getId().isBlank())
-                throw invalid("无法确认当前租户或用户");
-            return new Actor(tenant, source.getId());
+            // 沿用平台原有的存储键和密文绑定，不读取、复制或重签其他租户的数据。
+            return new Actor(TenantUtil.SUPER_ADMIN_TENANT_ID, PlatformAccess.requirePlatform().getId());
         }
     }
 
     public record Setting(String model, boolean enabled, int timeoutSeconds, int dailyLimit, int version) {}
     public record Configuration(Setting setting, List<String> models, boolean configured, long usedToday,
                                 boolean customReady, String endpoint, boolean keyConfigured, boolean permitted) {}
-    public record Capabilities(boolean localModel, boolean remoteModel, String host, String model, int version) {}
+    public record Capabilities(boolean localModel, boolean remoteModel, String host, String model, int version,
+                               boolean relations, boolean saveRelations) {}
     private record Provider(String endpoint, String sealed) {
         @Override public String toString() { return "[provider]"; }
     }
@@ -105,7 +103,7 @@ public class TenantModels {
             boolean local = setting.enabled && provider == null && client.configured() && client.models().contains(setting.model);
             boolean remote = setting.enabled && provider != null && credentials.allowed(provider.endpoint);
             return new Capabilities(local, remote, remote ? URI.create(provider.endpoint).getAuthority() : "",
-                    local || remote ? setting.model : "", setting.version);
+                    local || remote ? setting.model : "", setting.version, true, true);
         });
     }
 
@@ -179,7 +177,7 @@ public class TenantModels {
                 throw new ServiceException(CoreMsg.SQL_EXCEPTION_UPDATE_CONFLICT);
             Provider previous = provider(actor.tenant);
             if (remove) {
-                if (previous == null) throw invalid("当前租户没有自定义服务");
+                if (previous == null) throw invalid("平台没有自定义服务");
                 db.update("DELETE FROM gen_ai_provider WHERE tenant_id=?", actor.tenant);
             } else if (endpoint == null) {
                 if (previous != null) throw invalid("请先移除自定义服务");
@@ -225,6 +223,15 @@ public class TenantModels {
     private record Invocation(String model, long elapsedMs, LocalDesignModel.Reply reply) {}
 
     private Invocation invoke(String description, Destination expected, Integer version, TableDraft base) {
+        return invoke(description, expected, version, base, false);
+    }
+
+    TableDraft design(String description, Integer version, boolean remote) {
+        return invoke(description, remote ? Destination.REMOTE : Destination.LOCAL, version, null, true).reply.draft();
+    }
+
+    private Invocation invoke(String description, Destination expected, Integer version,
+                              TableDraft base, boolean relations) {
         boolean test = expected == Destination.CONNECTION_TEST;
         var actor = Actor.current();
         if (!client.configured() && !credentials.ready()) throw invalid("模型服务未配置");
@@ -235,7 +242,7 @@ public class TenantModels {
             if (db.queryForObject("SELECT COUNT(*) FROM gen_ai_setting WHERE tenant_id=?", Integer.class, actor.tenant) == 0) {
                 if (version != null && version != 0)
                     throw new ServiceException(CoreMsg.SQL_EXCEPTION_UPDATE_CONFLICT);
-                if (!client.configured() || client.defaultModel().isEmpty()) throw invalid("当前租户尚未选择本机模型");
+                if (!client.configured() || client.defaultModel().isEmpty()) throw invalid("平台尚未选择本机模型");
                 initialize(actor);
             }
             Target target = transaction.execute(status -> {
@@ -245,7 +252,7 @@ public class TenantModels {
                 var provider = provider(actor.tenant);
                 if (!test && (expected == Destination.REMOTE) != (provider != null))
                     throw invalid("模型服务已变更，请重新打开助手确认发送目标");
-                if (!test && !current.enabled) throw invalid("当前租户未启用模型，请联系管理员在模型管理中启用");
+                if (!test && !current.enabled) throw invalid("平台未启用模型，请联系管理员在模型管理中启用");
                 if (provider == null && (!client.configured() || !client.models().contains(current.model)))
                     throw invalid("请先配置可用的本机模型");
                 Target destination = provider == null ? new Target(current, null, null)
@@ -253,7 +260,7 @@ public class TenantModels {
                                 credentials.open(actor.tenant, provider.endpoint, provider.sealed));
                 var now = LocalDateTime.now(ZONE);
                 if (used(actor.tenant, now.toLocalDate()) >= current.dailyLimit)
-                    throw invalid("当前租户今日模型调用额度已用完，请明日再试或联系管理员");
+                    throw invalid("平台今日模型调用额度已用完，请明日再试或联系管理员");
                 db.update("""
                         INSERT INTO gen_ai_call(id,tenant_id,user_id,model_name,purpose,outcome,started_at)
                         VALUES(?,?,?,?,?,'PENDING',?)
@@ -266,6 +273,8 @@ public class TenantModels {
             try {
                 if (base != null) {
                     reply = client.revise(target.endpoint, target.secret, setting.model, setting.timeoutSeconds, description, base);
+                } else if (relations) {
+                    reply = client.design(target.endpoint, target.secret, setting.model, setting.timeoutSeconds, description);
                 } else {
                     reply = target.endpoint == null ? client.invoke(setting.model, setting.timeoutSeconds, description)
                             : client.request(target.endpoint, target.secret, setting.model, setting.timeoutSeconds, description);

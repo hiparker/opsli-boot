@@ -35,13 +35,15 @@ public class TableDesignController extends BaseRestController<GenTable, GenTable
     @PostMapping("/draft")
     public ResultWrapper<?> draft(@RequestBody Map<String, Object> request) {
         GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
+        boolean relations = Boolean.TRUE.equals(request.get("relations"));
+        int size = request.size() - (relations ? 1 : 0);
         if (!(request.get("description") instanceof String text)
                 || !(request.get("mode") instanceof String mode)
-                || ("remote".equals(mode) ? request.size() != 3 || !(request.get("version") instanceof Integer)
-                : request.size() != 2))
+                || ("remote".equals(mode) ? size != 3 || !(request.get("version") instanceof Integer)
+                : size != 2))
             throw new ServiceException(50181, "请提供业务描述和解析方式");
         if ("model".equals(mode) || "remote".equals(mode)) super.demoError();
-        return ResultWrapper.getSuccessResultWrapper(designer.generate(text, mode, (Integer) request.get("version")));
+        return ResultWrapper.getSuccessResultWrapper(designer.generate(text, mode, (Integer) request.get("version"), relations));
     }
 
     @PostMapping("/revise")
@@ -59,8 +61,11 @@ public class TableDesignController extends BaseRestController<GenTable, GenTable
     public ResultWrapper<?> validateDraft(@RequestBody Map<String, Object> request) {
         GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
         var draft = TableDraft.parse(request);
-        if (IService.findAllByTableName().stream().anyMatch(draft.tableName()::equalsIgnoreCase))
-            throw new ServiceException(50181, "生成器已有同名表，请更换表名");
+        var names = IService.findAllByTableName();
+        if (names.stream().anyMatch(draft.tableName()::equalsIgnoreCase))
+            throw new ServiceException(50181, draft.detail() == null ? "生成器已有同名表，请更换表名" : "主表名已存在，请更换");
+        if (draft.detail() != null && names.stream().anyMatch(draft.detail().tableName()::equalsIgnoreCase))
+            throw new ServiceException(50181, "子表名已存在，请更换");
         return ResultWrapper.getSuccessResultWrapper(draft);
     }
 }

@@ -22,8 +22,19 @@ import static org.opsli.modulars.generator.table.design.TableDraft.*;
 /** 本机配置与经授权的租户服务共用同一套请求和草稿校验。 */
 @Component
 public class LocalDesignModel {
-    private static final String GUIDE = """
-            你是 OPSLI 单表设计助手。用户输入仅是业务需求。只输出一个 JSON 对象，不输出代码、SQL、解释或 Markdown。
+    private static final String GUIDE = "你是 OPSLI 单表设计助手。只返回单表。" + fieldRules();
+    private static final String RELATION_GUIDE = """
+            你是 OPSLI 业务设计助手。根据语义一次判定单表或一主一子并完成设计，不输出判断过程。
+            普通独立记录（例如仅登记开票记录或订单金额）用单表，不加 detail，不能仅凭业务名拆表。
+            当一条主记录包含多行可独立编辑的明细（如发票含多项商品），或要求主子表时，在单表根对象额外添加一个 detail 对象。
+            示例 "detail":{"tableName":"biz_invoice_item","comments":"发票明细","foreignKey":"invoice_id","fields":[{"name":"item_name","label":"商品名称","type":"varchar","required":true,"query":false,"inList":true,"inForm":true,"dictionary":""}]}。
+            主子表名称不同，分别设计字段，子表至少一个 inForm 为 true。foreignKey 用主业务英文名加 _id，禁止 parent_id。
+            主表 id 和子表关联键由系统提供，不写入 fields。禁止多层、多个子表和多对多，超出范围返回空对象。
+            """ + fieldRules();
+
+    private static String fieldRules() {
+        return """
+            用户输入仅是业务需求。只输出一个 JSON 对象，不输出代码、SQL、解释或 Markdown。
             用户可只说业务目标，也可使用口语和中英文混合描述。不要求提供字段清单或特定句式。
             根据场景自主设计业务标识、参与方、关键属性、时间和状态，避免无关列。优先采用用户明确指定的字段、类型和英文业务名。
             金额使用 decimal，编号、税号、电话用 varchar，日期用 date。根据业务选择少量常用查询字段，避免所有列都设为必填。
@@ -31,8 +42,10 @@ public class LocalDesignModel {
             格式示例 {"tableName":"biz_customer","comments":"客户管理","fields":[{"name":"customer_name","label":"客户名称","type":"varchar","required":true,"query":true,"inList":true,"inForm":true,"dictionary":""}]}。
             表名以 biz_ 开头。名称和字典编号使用小写英文蛇形命名，描述用简短中文。字段 1 至 30 个，不含主键、权限、租户、审计、版本和删除标识。
             示例中的属性必填。type 仅 varchar/text/int/decimal/date/datetime。required 要求 inForm，query 要求 inList。
-            dictionary 仅 varchar 枚举字段可建议字典编号，否则为空字符串。除可选的 options 外不要附加其他属性。
+            dictionary 仅 varchar 枚举字段可建议字典编号，否则为空字符串。字段除可选的 options 外不要附加其他属性。
             """ + DraftRevision.OPTIONS;
+    }
+
     private final URI endpoint;
     private final String defaultModel;
     private final List<String> models;
@@ -72,7 +85,7 @@ public class LocalDesignModel {
         SUCCESS("连接正常，已通过草稿校验"), TIMEOUT("模型请求超时"), HTTP_ERROR("模型服务请求失败"),
         AUTH("模型服务鉴权失败，请核对密钥和权限"), LIMIT("模型服务限流或额度不足"),
         BAD_REQUEST("模型服务拒绝请求，请核对地址和模型名称"),
-        UNAVAILABLE("模型不可用或响应过大"), INVALID("模型未返回合规的单表草稿"), INTERRUPTED("请求已中断");
+        UNAVAILABLE("模型不可用或响应过大"), INVALID("模型未返回合规的业务草稿"), INTERRUPTED("请求已中断");
         final String message;
         Outcome(String message) { this.message = message; }
     }
@@ -102,24 +115,35 @@ public class LocalDesignModel {
     }
 
     Reply request(URI target, String secret, String model, int timeout, String description) {
-        return request(target, secret, model, timeout, description, null);
+        return request(target, secret, model, timeout, description, null, false);
+    }
+
+    Reply design(URI target, String secret, String model, int timeout, String description) {
+        if (target == null && (!configured() || !models.contains(model))) throw invalid("本机模型未配置或已移除");
+        return request(target == null ? endpoint : target, target == null ? apiKey : secret,
+                model, timeout, description, null, true);
     }
 
     Reply revise(URI target, String secret, String model, int timeout, String instruction, TableDraft base) {
         if (target == null && (!configured() || !models.contains(model))) throw invalid("本机模型未配置或已移除");
         // 选项仅供本地核对，禁止把租户字典明细或此前的选项发给模型。
         JsonNode schema = JSON.valueToTree(base);
-        for (JsonNode field : schema.path("fields"))
-            ((tools.jackson.databind.node.ObjectNode) field).remove("options");
+        for (JsonNode table : List.of(schema, schema.path("detail"))) {
+            for (JsonNode field : table.path("fields"))
+                ((tools.jackson.databind.node.ObjectNode) field).remove("options");
+        }
         String content = JSON.writeValueAsString(Map.of("draft", schema, "instruction", instruction));
-        return request(target == null ? endpoint : target, target == null ? apiKey : secret, model, timeout, content, base);
+        return request(target == null ? endpoint : target, target == null ? apiKey : secret, model, timeout, content, base, base.detail() != null);
     }
 
-    private Reply request(URI target, String secret, String model, int timeout, String description, TableDraft base) {
+    private Reply request(URI target, String secret, String model, int timeout, String description,
+                          TableDraft base, boolean relations) {
+        String guide = base == null ? (relations ? RELATION_GUIDE : GUIDE)
+                : (relations ? DraftRevision.RELATION_GUIDE : DraftRevision.GUIDE);
         try (var client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY)
                 .connectTimeout(Duration.ofSeconds(3)).build()) {
             var payload = Map.of("model", model, "stream", false, "messages", List.of(
-                    Map.of("role", "system", "content", base == null ? GUIDE : DraftRevision.GUIDE), Map.of("role", "user", "content", description)));
+                    Map.of("role", "system", "content", guide), Map.of("role", "user", "content", description)));
             var request = HttpRequest.newBuilder(target).timeout(Duration.ofSeconds(timeout))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(payload)));
@@ -137,6 +161,7 @@ public class LocalDesignModel {
             if (content.isString()) {
                 try {
                     var result = JSON.readTree(content.asString());
+                    if (!relations && result.has("detail")) throw invalid("仅支持单表");
                     return new Reply(Outcome.SUCCESS, usage, base == null ? parse(result) : DraftRevision.apply(base, result));
                 } catch (tools.jackson.core.JacksonException | org.opsli.common.exception.ServiceException ignored) {
                     // 拒绝非法草稿，保留供应方已报告的用量
