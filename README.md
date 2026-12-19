@@ -1,4 +1,4 @@
-# OPSLI 快速开发平台 (v3.2.1)
+# OPSLI 快速开发平台 (v3.2.2)
 <div align="center">
  <img width="500" src="https://gitee.com/hiparker/opsli-ui/raw/master/repository-images/logo.png"/>
  <br/> <br/>
@@ -10,7 +10,7 @@
 
 > OPSLI 是一款低代码快速开发平台，零代码开发，致力于做更简洁的后台管理系统！
 
-> **OPSLI v3.2.1** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
+> **OPSLI v3.2.2** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
 
 ## 地址
 
@@ -23,7 +23,7 @@
 
 ## 技术选型
 
-### 前端（`opsli-ui` v3.2.1）
+### 前端（`opsli-ui` v3.2.2）
 
 - **React 18.3 + TypeScript 5.9 + Vite 8** 双前端工作台：
   - `opsli-arco`（Arco Design 2）
@@ -60,22 +60,45 @@ MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注�
 
 ### AI 业务设计助手
 
-助手生成、校验单表业务草稿，可在编辑时匹配字典。需启用代码生成器，同时具备 `dev_generator_select` 和 `dev_generator_insert` 权限。草稿不存库，不自动建表、生成代码、写菜单或授权
+助手生成、校验单表或一主一子业务草稿，可在编辑时匹配字典。需启用代码生成器，同时具备 `dev_generator_select` 和 `dev_generator_insert` 权限。未确认的草稿不存库，保存生成器定义不会建业务表、写菜单或授权
 
 | 接口 | 用途 |
 | --- | --- |
 | `GET /api/v1/generator/design/capabilities` | 返回本机与远程模式的可用状态，远程启用时返回目标主机、模型名和配置版本，不探测连接 |
 | `POST /api/v1/generator/design/draft` | 使用当前启用的模型，远程请求示例 `{"mode":"remote","version":1,"description":"帮我设计开票记录"}`。版本取自 capabilities，需求支持 2 到 1000 字 |
 | `POST /api/v1/generator/design/revise` | v3.2.1 新增。传入 `draft`、`instruction`（2 到 1000 字）、`mode`（`model` 或 `remote`）和 `version`（取自 capabilities），返回校验后的候选草稿 |
-| `POST /api/v1/generator/design/validate` | 提交编辑后的草稿，复核字段和生成器已有表名，成功后可带入新增向导 |
+| `POST /api/v1/generator/design/validate` | 提交编辑后的草稿，复核字段、关联和生成器已有表名，单表成功后可带入新增向导 |
 
 草稿包含 `tableName`、`comments` 和 1 至 30 个 `fields`。每个字段需提供 `name`、`label`、`type`、布尔值 `required` / `query` / `inList` / `inForm` 及 `dictionary`（未建议时为空字符串），枚举字段可附带 `options`。类型限 `varchar`、`text`、`int`、`decimal`、`date`、`datetime`。拒绝额外属性，主键和审计列由向导统一补充
 
-点击「生成草稿」后直接调用当前租户启用的模型，无需预先列举字段。可选的 `model` 模式仅支持受信任的本机 Chat Completions 服务，设置 `OPSLI_DESIGN_ENDPOINT=http://127.0.0.1:端口/v1/chat/completions`（将端口替换为实际数字）及 `OPSLI_DESIGN_MODEL` 后重启。服务需要能直接返回包含草稿 JSON 的 `choices[0].message.content` 字符串。请确保本机服务不会转发请求到外部，仅使用虚构业务描述。服务端不携带业务表、登录凭据或历史会话，不跟随重定向，单实例最多 2 个并发请求，限时 20 秒、响应上限 128 KiB。模型未配置时可以使用生成器的手动新增功能
+点击「生成草稿」后直接调用平台启用的模型，无需预先列举字段。可选的 `model` 模式仅支持受信任的本机 Chat Completions 服务，设置 `OPSLI_DESIGN_ENDPOINT=http://127.0.0.1:端口/v1/chat/completions`（将端口替换为实际数字）及 `OPSLI_DESIGN_MODEL` 后重启。服务需要能直接返回包含草稿 JSON 的 `choices[0].message.content` 字符串。请确保本机服务不会转发请求到外部，仅使用虚构业务描述。服务端不携带业务表、登录凭据或历史会话，不跟随重定向，单实例最多 2 个并发请求，限时 20 秒、响应上限 128 KiB。模型未配置时可以使用生成器的手动新增功能
+
+#### v3.2.2 · 主子表草稿与生成器接入
+
+- 新客户端在 `capabilities` 返回 `relations: true` 时给 `draft` 请求增加 `"relations":true`，由当前模型在同一次生成中判断是否需要明细。旧请求仍使用单表协议，连接测试保持单表
+- 单表结果结构不变。主子表在根对象的主表字段之外增加 `detail` 对象，包含 `tableName`、`comments`、`foreignKey` 和 `fields`。每表 1 至 30 个业务字段，子表至少一个表单字段。主表 `id` 和子表关联键按默认主键类型处理，不重复列在业务字段里。表名转换后的类名、子表关联键和字段名均须避免冲突，不接受嵌套明细
+- 主子表追问发送两张表的当前结构和关联键，去除两边的字典选项。模型返回 `{"main":{"add":[],"update":[],"remove":[]},"detail":{"add":[],"update":[],"remove":[]}}`，两组各自按字段名定位，沿用下方单表变更规则。只要有一组无效就拒绝整次建议，保留原草稿。每次主动生成或预览调用一次模型，不重试。双表的单次 Token 用量可能增加
+- `validate` 校验两份定义及关联，仅读取已有表名。此接口不保存主子表，不带入单表向导，不生成数据库外键
+
+**v3.2.2 升级**　从 3.2.1 升级请先备份数据库并暂停生成与同步，执行 [generator/3.2.2.sql](db-file/2.2-springboot3/generator/3.2.2.sql)，再更新全部后端实例和双 React。新装 MySQL 镜像已包含脚本。预览需安装[内置 React 模板](db-file/2.2-springboot3/react/README.md)
+
+- `capabilities.saveRelations` 为真时支持 `POST /api/v1/generator/design/relation/save`，请求体为完整主子表草稿。需查询及新增权限，演示模式禁止写入。服务端复核字典和表名，在一次事务内新增两份未同步的生成器定义、字段及默认关联。关联键由服务端补入子表，使用与主键一致的 bigint(19) / String，必填且不展示。任一步失败回滚，重复提交不会覆盖已有表
+- 成功返回 `main`、`detail`（各含 `id`、`tableName`、`comments` 和 `tableType`）及 `foreignKey`。表定义仍沿用原生成器的共享范围。新增的 `gen_design_relation` 只保存主表 ID、子表 ID 和关联键名。删除任一表定义会清除对应默认关联，另一张表保留
+- `GET /api/v1/generator/design/relation/get?tableId=主表ID` 需要查询和生成权限，按主表 ID 返回默认 `childTableId` 和 `foreignKey`。重新打开「生成代码」会带入该关联，从历史恢复时沿用历史参数。修改关联字段后须重新核对配置
+- 有生成权限时以两份保存回执中的 ID 调用 `logs/preview`。预览在保存事务提交后独立执行，失败可调整参数重试，已保存的定义不重复提交。预览不写生成历史，下载仍需确认文件、时间戳和指纹。保存、预览、重试和下载均不调用模型
+
+**运行生成的主子表**
+
+- 代码生成器、模板、AI 设计和模型管理限平台身份（平台标识 `0`，未切换租户或用户），同时校验原操作权限。业务租户即使被误授开发权限也不能使用这些接口。表定义、模板和默认关联在平台共享，方案、预设与历史仍按开发者保留
+- 新表默认普通模式。手工单表在字段配置中启用多租户，AI 单表在带入向导前也可开启。AI 主子表保存接口可传布尔值 `multiTenant: true`，在同一事务中为两表添加隐藏的 `tenant_id` 列，不额外调用模型。手工关联的主子表需要分别配置，生成时拒绝混用两种模式
+- 内置 Arco 和 Ant Design 表单模板根据已保存的 `tenant_id` 生成租户保护。该列不能作主键或关联键，支持 bigint、varchar 和 char。生成服务继承 `TenantCrudServiceImpl`，按登录身份填写归属、过滤查询并校验写入，列表和表单不暴露租户字段。手写 SQL 需自行实施相同约束
+- 已有表开启前先备份，预览同步只允许追加可空列。暂停旧模块写入，核对并回填每条记录的租户，确保明细和主记录归属一致，再合并、部署并验证新代码。未回填的空归属记录不会出现在租户查询中。保留已启用的租户列，旧代码和历史 ZIP 不会自动升级
+- 明细接口位于主表路径下的 `details/{owner}`。查询需要主表查询权限，写入还需对应的新增、修改或删除权限。请求体的关联字段须与路径一致。修改和删除须验证明细属于该主表，传入过期版本返回冲突
+- 主表删除与明细写入先锁主记录，存在有效明细时拒绝整批删除。直接写数据库不会触发应用层保护。旧模块需重新生成并审查差异后合并，参见[发票模块验收](db-file/2.2-springboot3/react/README.md#验证发票主子表和增量包)
 
 #### 继续修改草稿
 
-新接口沿用首次生成的权限、演示模式限制、租户额度和调用记录。每轮先验证当前草稿，再核对目标类型和配置版本。发送给模型的用户内容只有当前表名、表描述、字段配置和本次修改要求，不读取业务记录，不附带历史对话。草稿和指令不写入调用记录。停止等待后已发出的请求仍可能消耗额度
+新接口沿用首次生成的权限、演示模式限制、平台额度和调用记录。每轮先验证当前草稿，再核对目标类型和配置版本。发送给模型的用户内容只有当前表名、表描述、字段配置和本次修改要求，不读取业务记录，不附带历史对话。草稿和指令不写入调用记录。停止等待后已发出的请求仍可能消耗额度
 
 修改时模型应返回 `{"add":[],"update":[{"name":"invoice_no","required":true}],"remove":[]}` 形式的 JSON。新增列须给全属性，修改列按原名定位且仅列出需变更的属性，删除列须列出原名。服务端保留其余字段与表信息，拒绝冲突、重复操作和不合规的合并结果。客户端按字段展示差异、选择采纳，带入向导时再调用 validate。字典的显示名称和存储值不会自动随草稿发给模型，字段的字典编号仍会发送
 
@@ -92,26 +115,28 @@ MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注�
 - 共享字典不含租户列。新字典单独按租户存储，编号自动加 `tdict_` 前缀。通过原有 `getDictListByCode` 接口读取，租户选项不进入共享 Redis 缓存。创建前请核对编号和选项，确认后立即写入，撤销或关闭草稿不会删除字典。租户字典在助手中查找和复用，不会出现在共享字典管理列表
 - 建议的手机号、邮箱、金额和整数校验可在向导中调整。新生成的 React 表单对 2 至 3 个短选项使用单选，其余使用下拉，字典查询条件保持下拉
 
-#### 租户模型管理
+#### 平台模型管理
 
-从 3.1.4 升级时，先备份并暂停生成与同步，执行 [generator/3.2.0.sql](db-file/2.2-springboot3/generator/3.2.0.sql)，升级全部后端实例后再更新两套 React。已执行过 v3.2.0 前几轮脚本的开发库也要重新执行当前脚本，补建 `gen_ai_provider`。脚本新增租户配置表 `gen_ai_setting`、服务地址及密钥密文表 `gen_ai_provider`、调用记录表 `gen_ai_call` 和「模型管理」按钮，不自动授权。给指定角色同时授权 `dev_generator_select`、`dev_generator_model` 后刷新权限并重新登录。演示模式限制保存、连接测试和模型生成
+v3.2.2 沿用平台原有的配置、密文和调用记录，按平台共享每日额度。配置及用量明细仍需要模型管理权限。既有业务租户的配置、密钥和历史留在原存储，不迁移、不合并。如原来仅为业务租户配置过模型，需在平台重新配置。第四轮无需额外的系统表迁移
 
-- 各实例使用一致的本机服务配置。`OPSLI_DESIGN_MODELS` 为逗号分隔的模型白名单，未配置时只允许 `OPSLI_DESIGN_MODEL`。设置白名单和地址、留空默认模型时，新租户需自行选择并启用。提供白名单内的默认模型时，未初始化租户沿用第一轮配置，默认启用、20 秒超时、每日 100 次。可选的服务凭据 `OPSLI_DESIGN_API_KEY` 仅在服务端设置
-- 每个租户独立维护一套配置。连接测试使用固定虚构需求，校验完整草稿，允许在开启助手前测试。按北京时间自然日计次，测试与生成共用额度，已发起的失败请求也计入。超额拦截不计。停止等待不撤销服务端请求
+从 3.1.4 升级时，先备份并暂停生成与同步，执行 [generator/3.2.0.sql](db-file/2.2-springboot3/generator/3.2.0.sql)，升级全部后端实例后再更新两套 React。已执行过 v3.2.0 前几轮脚本的开发库也要重新执行当前脚本，补建 `gen_ai_provider`。脚本新增模型配置表 `gen_ai_setting`、服务地址及密钥密文表 `gen_ai_provider`、调用记录表 `gen_ai_call` 和「模型管理」按钮，不自动授权。给指定角色同时授权 `dev_generator_select`、`dev_generator_model` 后刷新权限并重新登录。演示模式限制保存、连接测试和模型生成
+
+- 各实例使用一致的本机服务配置。`OPSLI_DESIGN_MODELS` 为逗号分隔的模型白名单，未配置时只允许 `OPSLI_DESIGN_MODEL`。设置白名单和地址、留空默认模型时，需由平台模型管理员选择并启用。提供白名单内的默认模型时，未初始化时沿用第一轮配置，默认启用、20 秒超时、每日 100 次。可选的服务凭据 `OPSLI_DESIGN_API_KEY` 仅在服务端设置
+- 平台统一维护一套配置。连接测试使用固定虚构需求，校验完整草稿，允许在开启助手前测试。按北京时间自然日计次，测试与生成共用额度，已发起的失败请求也计入。超额拦截不计。停止等待不撤销服务端请求
 - 记录时间、用户 ID、模型、用途、状态、耗时和已上报用量，不记录需求正文、响应正文、地址或凭据。缺少总 Token 时，若输入输出均有上报则相加，否则标记未上报。进程中断导致的待回执记录仍占额度，不计为成功或失败
 
 #### 自定义 HTTPS 模型（第四轮）
 
 1. 运维在所有实例配置相同的环境变量并重启。未配置时不能新增或调用自定义服务
-   - `OPSLI_DESIGN_MASTER_KEY` 使用 32 个随机字节的 Base64 编码，可用 `openssl rand -base64 32` 生成。保存在独立的密钥管理系统并备份，切勿提交到仓库。更换主密钥不会自动重新加密，需保留旧密钥用于恢复或让各租户重新录入 API Key
+   - `OPSLI_DESIGN_MASTER_KEY` 使用 32 个随机字节的 Base64 编码，可用 `openssl rand -base64 32` 生成。保存在独立的密钥管理系统并备份，切勿提交到仓库。更换主密钥不会自动重新加密，需保留旧密钥用于恢复或由平台模型管理员重新录入 API Key
    - `OPSLI_DESIGN_ALLOWED_ENDPOINTS` 填逗号分隔的可信 HTTPS 地址，按补全后的完整接口精确匹配。根地址补 `/v1/chat/completions`，版本路径补 `/chat/completions`，也可填写完整接口。补全后最多 512 个字符，不支持账号、查询参数、片段、重定向。只允许经过审核的服务，并限制服务器出站访问
-2. 通过 HTTPS 访问 OPSLI。在「代码生成器 → 模型管理 → 配置自定义服务」录入地址、模型名和 API Key。每个租户维护一套配置。管理页面可查看地址，密钥使用 AES-256-GCM 加密并绑定租户和目标地址，接口不回显密钥。原地址留空密钥时沿用旧值，更换地址需重新录入
+2. 通过 HTTPS 访问 OPSLI。在「代码生成器 → 模型管理 → 配置自定义服务」录入地址、模型名和 API Key。平台共用一套配置。管理页面可查看地址，密钥使用 AES-256-GCM 加密并绑定平台存储标识和目标地址，接口不回显密钥。原地址留空密钥时沿用旧值，更换地址需重新录入
 3. 保持「允许助手调用」关闭，保存后点击「测试连接」。测试会向服务发送固定的虚构设备需求并校验返回的单表草稿，可能计费。测试成功后按需开启调用并再次保存
-4. 根据当前租户的模型配置自动确定调用目标。远程服务仅在用户点击生成后才提交 `mode=remote` 和当前配置的 `version`，配置变化时需重新确认。`mode=model` 只调用本机服务。保留 v3.2.0 旧客户端明确请求的 `mode=offline`，不会外发。新版助手不使用此模式，模型失败也不会降级为规则解析。移除自定义服务会删除本租户的密钥密文并停用助手调用，保留调用记录
+4. 根据平台模型配置自动确定调用目标。远程服务仅在用户点击生成后才提交 `mode=remote` 和当前配置的 `version`，配置变化时需重新确认。`mode=model` 只调用本机服务。保留 v3.2.0 旧客户端明确请求的 `mode=offline`，不会外发。新版助手不使用此模式，模型失败也不会降级为规则解析。移除自定义服务会删除平台的密钥密文并停用助手调用，保留调用记录
 
 | 接口（前缀 `/api/v1/generator/models`） | 说明 |
 | --- | --- |
-| `GET /configuration` | 当前租户配置、允许的模型、服务是否已配置及今日已用次数 |
+| `GET /configuration` | 平台配置、允许的模型、服务是否已配置及今日已用次数 |
 | `POST /save` | 传入配置中的 `model`、`enabled`、`timeoutSeconds`（1–20）、`dailyLimit`（1–10000）和 `version`，版本冲突返回 10107 |
 | `POST /custom` | 仅接受项目公钥加密的 `encryptData`，加密前为 `/save` 的五个字段加 `endpoint`、`apiKey` |
 | `POST /removeCustom` | 传入当前保存的 `version`，移除自定义服务 |
@@ -127,7 +152,7 @@ MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注�
 
 ### v3.1.4 结构检测历史、SQL 导出和批量同步
 
-- 支持从生成方案检测结构、筛选异常及导出完整报告，按租户、账号和表保存快照，支持跨页对比
+- 支持从生成方案检测结构、筛选异常及导出完整报告，按开发者账号和表保存快照，支持跨页对比
 - 单表和批量同步预览支持导出 MySQL 增量脚本。批量同步先复核整批指纹，再逐表复核和执行，失败即停止，已提交的 DDL 无法整批回滚
 - 从 3.1.3 升级前请备份并暂停生成与同步，执行 [generator/3.1.4.sql](db-file/2.2-springboot3/generator/3.1.4.sql)，升级全部后端实例后再更新前端，最后恢复操作
 
@@ -135,9 +160,9 @@ MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注�
 
 - `POST /api/v1/generator/logs/batchDefaults` 只读核对 2 至 10 张同类型表，要求同时具备 `dev_generator_select` 和 `dev_generator_create` 权限。请求 `tables` 数组按顺序提供 `id`、`tableName` 和 `tableType`，响应逐项返回 `tableId`、当前描述 `comments` 和最近生成记录 `last`
 - 表名或类型变化、记录不可见时拒绝整个清单，提示重新选表。该接口不保存生成记录，预览和下载沿用原有指纹及版本校验
-- 生成方案接口位于 `/api/v1/generator/plans`，需要查询和生成权限。`GET /list` 仅返回当前租户和账号的方案，`POST /save` 保存公共配置及有序表清单，更新与 `POST /delete` 必须带方案 ID 和版本。冲突返回 `10107`，同名返回 `50173`。不保存生成记录版本、文件选择和源码
+- 生成方案接口位于 `/api/v1/generator/plans`，需要查询和生成权限。`GET /list` 仅返回当前开发者的方案，`POST /save` 保存公共配置及有序表清单，更新与 `POST /delete` 必须带方案 ID 和版本。冲突返回 `10107`，同名返回 `50173`。不保存生成记录版本、文件选择和源码
 - `POST /api/v1/generator/table/inspectBatch` 接受 `{"ids":["1","2"]}`，需查询权限。只读检测 2 至 10 张不同表，按请求顺序返回报告或该表的业务错误，不执行同步
-- 单表及批量预览的 `changes` 与文件一一对应，取值为 `NEW`、`CHANGED`、`SAME`。按租户、账号、表、模板和完整相对路径比较内容摘要，忽略换行差异及内置 Java 模板的生成时间注释。首次升级无摘要时，从该表最近 10 次历史中找同模板的最新文件，未找到的按新增处理
+- 单表及批量预览的 `changes` 与文件一一对应，取值为 `NEW`、`CHANGED`、`SAME`。按开发者账号、表、模板和完整相对路径比较内容摘要，忽略换行差异及内置 Java 模板的生成时间注释。首次升级无摘要时，从该表最近 10 次历史中找同模板的最新文件，未找到的按新增处理
 - 下载时仍需提交预览指纹和文件编号。批量可用 `skip: true` 并传空字符串 `selected` 跳过整张表，仍校验版本和指纹，整批至少选择一个文件。摘要与历史在同一事务更新，只更新实际选中的文件。跳过表不写生成记录和历史
 - 修复 `PackageUtil` 扫描 JAR 时类加载或过滤器异常导致文件句柄泄漏的问题
 - 从 3.1.2 升级前备份并暂停生成和同步，执行 [generator/3.1.3.sql](db-file/2.2-springboot3/generator/3.1.3.sql) 新增 `gen_code_plan`、`gen_code_file`。先升级全部后端实例，再更新 React 双前端，最后恢复操作。旧版单表及批量生成接口保留
@@ -147,7 +172,7 @@ MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注�
 从 3.1.1 升级时先备份数据库，执行 [3.1.2.sql](db-file/2.2-springboot3/generator/3.1.2.sql) 新建个人预设表，再升级全部后端实例，最后更新两套 React 前端。旧库还需先完成 3.1.1 的生成历史表升级。新库 Dockerfile 已包含两份增量，已有库不要重放初始化脚本
 
 - `POST /api/v1/generator/logs/previewBatch` 与 `createBatch` 使用 `dev_generator_create` 权限。一次独立生成 2 至 10 张同类型的表，预览源码总量不超过 8 MiB。下载前重新渲染并检查整批参数、指纹和选择编号。各表记录及历史在同一事务中保存，成功后按表名分目录输出 ZIP。若传输中断，可在各表的生成历史中核对已保存的版本
-- `/api/v1/generator/presets` 下的个人预设使用同一生成权限，按租户、账号和表类型隔离。只保存包路径、模块名、作者和模板，更新及删除校验版本
+- `/api/v1/generator/presets` 下的个人预设使用同一生成权限，按开发者账号和表类型隔离。只保存包路径、模块名、作者和模板，更新及删除校验版本
 - `GET /api/v1/generator/table/inspect?id=表ID` 使用 `dev_generator_select` 权限，只读比较 MySQL 字段名、支持的字段类型、长度、精度、主键和非空约束。未覆盖索引、默认值、注释和列顺序。检测不触发 DDL 或变更同步状态，实际同步仍需独立权限和预览确认
 
 - Arco 和 Ant Design 可跨页对比两次生成的文件和参数。单表生成在事务提交后发送 ZIP，避免连续生成后历史列表暂时缺少最新记录。下载中断可在生成历史中重新下载
@@ -251,7 +276,7 @@ MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注�
 
 **结构检测历史与批量同步（v3.1.4）**
 
-从 3.1.3 升级前备份并暂停生成与同步，执行 [检测历史增量脚本](db-file/2.2-springboot3/generator/3.1.4.sql)，升级全部后端实例后再更新两套 React 应用，最后恢复操作。脚本仅新增 `gen_inspection_history`，可重复执行。历史按租户、账号和表隔离，保存字段定义和差异，不含业务数据，不自动清理，请按容量和保密要求制定留存策略
+从 3.1.3 升级前备份并暂停生成与同步，执行 [检测历史增量脚本](db-file/2.2-springboot3/generator/3.1.4.sql)，升级全部后端实例后再更新两套 React 应用，最后恢复操作。脚本仅新增 `gen_inspection_history`，可重复执行。历史按开发者账号和表隔离，保存字段定义和差异，不含业务数据，不自动清理，请按容量和保密要求制定留存策略
 
 下列接口均位于 `/api/v1/generator/table/`
 
@@ -261,12 +286,12 @@ MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注�
 - `POST syncScript` 需 `dev_generator_sync`，同样传入表和指纹，支持 1 至 10 张表。服务端重新计算 SQL，返回 UTF-8 脚本文本，不执行、不更新状态。导出后离线执行不再自动复核指纹，请核对目标库并备份
 - MySQL DDL 会隐式提交。批量执行途中失败会中止，需逐表检查 `success`、`failed`、`skipped`，不能仅凭外层响应判断成功。同步状态更新失败时 DDL 可能已提交，请重新检测并核对实际状态
 
-生成预览与按文件下载共用 `dev_generator_create` 权限。按需依次执行 [生成历史升级脚本](db-file/2.2-springboot3/generator/3.1.1.sql)、[个人预设升级脚本](db-file/2.2-springboot3/generator/3.1.2.sql)、[生成方案与增量摘要升级脚本](db-file/2.2-springboot3/generator/3.1.3.sql)、[检测历史升级脚本](db-file/2.2-springboot3/generator/3.1.4.sql)、[模型管理升级脚本](db-file/2.2-springboot3/generator/3.2.0.sql) 和 [租户字典升级脚本](db-file/2.2-springboot3/generator/3.2.1.sql)，再升级全部后端，最后更新两套 React 前端。Vue 2 仍可按原接口直接下载全量 ZIP
+生成预览与按文件下载共用 `dev_generator_create` 权限。按需依次执行 [生成历史升级脚本](db-file/2.2-springboot3/generator/3.1.1.sql)、[个人预设升级脚本](db-file/2.2-springboot3/generator/3.1.2.sql)、[生成方案与增量摘要升级脚本](db-file/2.2-springboot3/generator/3.1.3.sql)、[检测历史升级脚本](db-file/2.2-springboot3/generator/3.1.4.sql)、[模型管理升级脚本](db-file/2.2-springboot3/generator/3.2.0.sql)、[租户字典升级脚本](db-file/2.2-springboot3/generator/3.2.1.sql) 和 [主子表关联脚本](db-file/2.2-springboot3/generator/3.2.2.sql)，再升级全部后端，最后更新两套 React 前端。Vue 2 仍可按原接口直接下载全量 ZIP
 
 - `POST /api/v1/generator/logs/preview` 使用与生成相同的表单参数，返回按路径排序的 `files`、预览时间 `stamp` 与内容指纹 `fingerprint`，不保存生成记录
 - `GET /api/v1/generator/logs/create` 在原参数上附加 `stamp`、`fingerprint` 与逗号分隔的 `selected` 文件下标（从 0 开始）。服务端重新渲染，核对全部文件路径和内容后仅打包所选文件。超过 30 分钟或内容变化返回 `50145`，生成记录冲突返回 `10107`。更新时请回传查询所得的 `id` 和 `version`，包括初始版本 0
 - 主子表生成在预览和确认时同时提供 `childTableId` 和 `foreignKey`，支持内置 React 模板的一层一对多关联。主表与子表各自使用单列 id 主键，关联字段须为子表实际业务列，数据库类型与主键匹配、Java 类型为 String。当前按主记录先保存、明细分别维护的方式生成，明细接口路径为 `/{module}/{submodule}/details/{owner}/...`，复用主表菜单权限。首次集成需同时合入主表服务、明细服务及前端资源
-- `GET /api/v1/generator/logs/history?tableId=...` 查询当前租户、当前用户的生成版本，按 ID 降序，最多返回 11 条。显示前 10 条，若有第 11 条，使用第 10 条 ID 作为下一页的 `before`。同目录下 `revision`、`downloadRevision` 均传 `tableId` 与历史 `id`。下载历史无需重新渲染，不写新版本
+- `GET /api/v1/generator/logs/history?tableId=...` 查询当前开发者的生成版本，按 ID 降序，最多返回 11 条。显示前 10 条，若有第 11 条，使用第 10 条 ID 作为下一页的 `before`。同目录下 `revision`、`downloadRevision` 均传 `tableId` 与历史 `id`。下载历史无需重新渲染，不写新版本
 - `gen_code_history` 在生成事务内压缩保存实际选中的源码和配置，不记录浏览器本地文件。历史从升级后开始，不自动清理，需按项目容量和源码保密要求安排数据库备份与保留策略。回溯只提供历史文件及参数，不执行数据库回滚或应用部署
 
 

@@ -65,3 +65,26 @@ python3 db-file/2.2-springboot3/react/verify_generated.py \
 脚本分别编译两套 Java 源码，核对页面文件是否齐全。指定 `--output` 后，用最后一个 ZIP 的 Java 结果和 XML 写入新的隔离测试 JAR。此操作不会部署，也不会替你合并手写代码。省略 `--sample` 时仍按原有汽车样例验证
 
 启动测试 JAR，将两个页面文件放入各自应用的 `src/views/modules/crm/customer/`，分别执行类型检查与生产构建。选择路径为 `/crm` 的业务目录预览并确认生成菜单，给隔离账号授权后重新登录。按前端验收说明验证 `/crm/customer`。客户示例不需要额外的预置客户表或角色授权脚本
+
+## 验证发票主子表和增量包
+
+仅在隔离库中运行。使用已审查的 React 内置模板，保存以下表定义并分别预览、确认同步。选择包路径 `org.opsli.modulars`、模块 `biz`、子模块 `invoice`，主表标题「发票」。用两个模板分别下载完整包，每份应有 17 个文件
+
+| 表 | 业务字段 | 关联 |
+| --- | --- | --- |
+| `biz_invoice` | 发票号码 `invoice_no` varchar，开票日期 `issued` date | 主键 `id` |
+| `biz_line` | 数量 `quantity` int，金额 `amount` decimal | `invoice_id` 指向主表 `id` |
+
+将业务字段设为表单、列表可见。运行前一节的编译命令，把 `--sample customer` 替换为 `--sample invoice` 并指定独立输出文件。将前端文件分别放在两套应用的 `src/views/modules/biz/invoice/`。在隔离库业务目录 `/biz` 下配置 `invoice` 菜单，组件路径为 `views/modules/biz/invoice/index`。测试写入账号需有 `biz_invoice_select`、`biz_invoice_insert`、`biz_invoice_update`、`biz_invoice_delete`，只读账号仅授予查询。重新登录后运行前端发票用例
+
+在子表末尾追加可空的 varchar 字段 `line_note`（行备注，表单和列表可见），核对同步预览只有追加该列，再确认同步。重新打开主表的「生成代码」，保持各模板的原参数，分别点「仅选增量」并下载。仅变更 `BizLine.java`、`BizLineModel.java` 和 `resource.ts`。再次预览应无增量。下面的命令对照两版 ZIP 校验相对路径和新增字段，编译原版和合并版，在临时目录完成合并，不改源码
+
+```sh
+python3 db-file/2.2-springboot3/react/verify_generated.py \
+  opsli-starter/target/opsli-starter-1.6.2.jar \
+  "$OPSLI_GENERATED_OUTPUT/arco.zip" "$OPSLI_GENERATED_OUTPUT/antd.zip" \
+  --sample invoice --invoice-deltas "$OPSLI_GENERATED_OUTPUT/arco-delta.zip" "$OPSLI_GENERATED_OUTPUT/antd-delta.zip" \
+  --output "$OPSLI_GENERATED_OUTPUT/invoice-merged.jar"
+```
+
+启动合并后的 JAR，分别合入对应增量包里的前端资源文件，再用 `OPSLI_INVOICE_DELTA=yes` 运行前端用例，核对原有行仍可见且行备注可以保存和修改
