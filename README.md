@@ -1,4 +1,4 @@
-# OPSLI 快速开发平台 (v3.3.1)
+# OPSLI 快速开发平台 (v3.3.2)
 <div align="center">
  <img width="500" src="https://gitee.com/hiparker/opsli-ui/raw/master/repository-images/logo.png"/>
  <br/> <br/>
@@ -10,7 +10,7 @@
 
 > OPSLI 是一款低代码快速开发平台，零代码开发，致力于做更简洁的后台管理系统！
 
-> **OPSLI v3.3.1** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
+> **OPSLI v3.3.2** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
 
 ## 地址
 
@@ -23,7 +23,7 @@
 
 ## 技术选型
 
-### 前端（`opsli-ui` v3.3.1）
+### 前端（`opsli-ui` v3.3.2）
 
 - **React 18.3 + TypeScript 5.9 + Vite 8** 双前端工作台：
   - `opsli-arco`（Arco Design 2）
@@ -57,6 +57,12 @@
 默认运行单元测试和本地集成测试，使用内存数据库，无需连接业务库。仅在独立压测环境中执行 `./mvnw -pl opsli-modulars/opsli-modulars-system -am -Dtest=LimiterLoadIT -Dsurefire.failIfNoSpecifiedTests=false test`，该命令会向本机 8080 端口发出 1000 次请求
 
 MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注册一次。编辑数据时请回传查询得到的 `version`，若收到业务码 `10107`，请刷新数据并核对修改，避免直接重试。旧客户端不传 `version` 仍可更新，这类写入无法检测并发修改
+
+### v3.3.2 业务菜单与个人中心
+
+两套 React 正式构建按菜单授权加载 `test`、`gentest` 业务页面及生成页面。个人中心通过 `system/user/getProfileNames` 显示当前身份的角色名称和直接所属组织，未分配时显示「未分配」
+
+从 3.3.1 升级无需执行 SQL。先更新全部后端，再更新两套 React 前端。已有菜单授权将生效，请复核测试模块的菜单和操作权限
 
 ### v3.3.1 升级说明
 
