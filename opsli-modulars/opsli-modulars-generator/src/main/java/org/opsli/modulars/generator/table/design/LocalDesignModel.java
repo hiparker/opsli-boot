@@ -103,7 +103,10 @@ public class LocalDesignModel {
         }
     }
 
-    record Reply(Outcome outcome, Usage usage, TableDraft draft) {
+    record Reply(Outcome outcome, Usage usage, TableDraft draft, Map<String, String> filters) {
+        Reply(Outcome outcome, Usage usage, TableDraft draft) {
+            this(outcome, usage, draft, Map.of());
+        }
         static Reply failure(Outcome outcome) {
             return new Reply(outcome, new Usage(null, null, null), null);
         }
@@ -115,13 +118,13 @@ public class LocalDesignModel {
     }
 
     Reply request(URI target, String secret, String model, int timeout, String description) {
-        return request(target, secret, model, timeout, description, null, false);
+        return request(target, secret, model, timeout, description, null, false, null);
     }
 
     Reply design(URI target, String secret, String model, int timeout, String description) {
         if (target == null && (!configured() || !models.contains(model))) throw invalid("本机模型未配置或已移除");
         return request(target == null ? endpoint : target, target == null ? apiKey : secret,
-                model, timeout, description, null, true);
+                model, timeout, description, null, true, null);
     }
 
     Reply revise(URI target, String secret, String model, int timeout, String instruction, TableDraft base) {
@@ -133,12 +136,17 @@ public class LocalDesignModel {
                 ((tools.jackson.databind.node.ObjectNode) field).remove("options");
         }
         String content = JSON.writeValueAsString(Map.of("draft", schema, "instruction", instruction));
-        return request(target == null ? endpoint : target, target == null ? apiKey : secret, model, timeout, content, base, base.detail() != null);
+        return request(target == null ? endpoint : target, target == null ? apiKey : secret, model, timeout, content, base, base.detail() != null, null);
+    }
+
+    Reply filter(URI target, String secret, String model, int timeout, String text, ModelConversion schema) {
+        return request(target == null ? endpoint : target, target == null ? apiKey : secret,
+                model, timeout, text, null, false, schema);
     }
 
     private Reply request(URI target, String secret, String model, int timeout, String description,
-                          TableDraft base, boolean relations) {
-        String guide = base == null ? (relations ? RELATION_GUIDE : GUIDE)
+                          TableDraft base, boolean relations, ModelConversion schema) {
+        String guide = schema != null ? schema.guide() : base == null ? (relations ? RELATION_GUIDE : GUIDE)
                 : (relations ? DraftRevision.RELATION_GUIDE : DraftRevision.GUIDE);
         try (var client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).proxy(HttpClient.Builder.NO_PROXY)
                 .connectTimeout(Duration.ofSeconds(3)).build()) {
@@ -161,6 +169,7 @@ public class LocalDesignModel {
             if (content.isString()) {
                 try {
                     var result = JSON.readTree(content.asString());
+                    if (schema != null) return new Reply(Outcome.SUCCESS, usage, null, schema.parse(result));
                     if (!relations && result.has("detail")) throw invalid("仅支持单表");
                     return new Reply(Outcome.SUCCESS, usage, base == null ? parse(result) : DraftRevision.apply(base, result));
                 } catch (tools.jackson.core.JacksonException | org.opsli.common.exception.ServiceException ignored) {

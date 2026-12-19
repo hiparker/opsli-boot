@@ -4,6 +4,7 @@ import org.opsli.common.exception.ServiceException;
 import org.opsli.core.msg.CoreMsg;
 import org.opsli.core.utils.PlatformAccess;
 import org.opsli.core.utils.TenantUtil;
+import org.opsli.core.utils.TenantDictionary;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -96,7 +97,17 @@ public class TenantModels {
     }
 
     Capabilities capabilities() {
-        String tenant = Actor.current().tenant;
+        return capabilities(Actor.current().tenant);
+    }
+
+    public record FilterStatus(boolean enabled, boolean remote, int version) {}
+
+    public FilterStatus filterStatus() {
+        var state = capabilities(TenantUtil.SUPER_ADMIN_TENANT_ID);
+        return new FilterStatus(state.localModel || state.remoteModel, state.remoteModel, state.version);
+    }
+
+    private Capabilities capabilities(String tenant) {
         return transaction.execute(status -> {
             Setting setting = read(tenant, false);
             Provider provider = provider(tenant);
@@ -232,8 +243,24 @@ public class TenantModels {
 
     private Invocation invoke(String description, Destination expected, Integer version,
                               TableDraft base, boolean relations) {
+        return invoke(description, expected, version, base, relations, null);
+    }
+
+    public Map<String, String> matchHeaders(int version, boolean remote, HeaderMapping mapping) {
+        return invoke(mapping.input(), remote ? Destination.REMOTE : Destination.LOCAL, version, null, false,
+                mapping).reply.filters();
+    }
+
+    public Map<String, String> filter(String text, int version, boolean remote, FilterSchema schema) {
+        return invoke(text, remote ? Destination.REMOTE : Destination.LOCAL, version, null, false,
+                Objects.requireNonNull(schema)).reply.filters();
+    }
+
+    private Invocation invoke(String description, Destination expected, Integer version,
+                              TableDraft base, boolean relations, ModelConversion schema) {
         boolean test = expected == Destination.CONNECTION_TEST;
-        var actor = Actor.current();
+        var actor = schema == null ? Actor.current()
+                : new Actor(TenantUtil.SUPER_ADMIN_TENANT_ID, TenantDictionary.scope().user());
         if (!client.configured() && !credentials.ready()) throw invalid("模型服务未配置");
         if (!slots.tryAcquire()) throw invalid("模型繁忙，请稍后重试");
         try {
@@ -264,14 +291,16 @@ public class TenantModels {
                 db.update("""
                         INSERT INTO gen_ai_call(id,tenant_id,user_id,model_name,purpose,outcome,started_at)
                         VALUES(?,?,?,?,?,'PENDING',?)
-                        """, id, actor.tenant, actor.user, current.model, test ? "TEST" : "DESIGN", now);
+                        """, id, actor.tenant, actor.user, current.model, test ? "TEST" : schema != null ? schema.purpose() : "DESIGN", now);
                 return destination;
             });
             var setting = target.setting;
             long start = System.nanoTime();
             LocalDesignModel.Reply reply;
             try {
-                if (base != null) {
+                if (schema != null) {
+                    reply = client.filter(target.endpoint, target.secret, setting.model, setting.timeoutSeconds, description, schema);
+                } else if (base != null) {
                     reply = client.revise(target.endpoint, target.secret, setting.model, setting.timeoutSeconds, description, base);
                 } else if (relations) {
                     reply = client.design(target.endpoint, target.secret, setting.model, setting.timeoutSeconds, description);
@@ -289,6 +318,8 @@ public class TenantModels {
                     WHERE tenant_id=? AND id=?
                     """, reply.outcome().name(), elapsed, usage.prompt(), usage.completion(), usage.total(), actor.tenant, id) != 1)
                 throw invalid("调用结果未能归档，请检查调用记录");
+            if (schema != null && reply.outcome() == LocalDesignModel.Outcome.INVALID)
+                throw invalid(schema.failure());
             if (reply.outcome() != LocalDesignModel.Outcome.SUCCESS) throw invalid(reply.outcome().message);
             return new Invocation(setting.model, elapsed, reply);
         } finally {

@@ -390,4 +390,66 @@ class TenantModelsTest {
             server.stop(0);
         }
     }
+
+    @Test void businessFilterUsesOnePlatformCallWithoutDesignPrivilegesOrStoredText() throws Exception {
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/chat/completions", exchange -> {
+            var messages = TableDraft.JSON.readTree(exchange.getRequestBody().readAllBytes()).get("messages");
+            assertEquals(2, messages.size());
+            assertTrue(messages.get(0).get("content").asString().contains("buyer_LIKE"));
+            assertFalse(messages.toString().contains("tenantId"));
+            assertEquals("查星河", messages.get(1).get("content").asString());
+            var reply = calls.incrementAndGet() == 1 ? "{\"buyer_LIKE\":\"星河\"}" : "{\"tenantId\":\"42\"}";
+            var body = TableDraft.JSON.writeValueAsBytes(Map.of("choices", List.of(Map.of("message", Map.of("content", reply))),
+                    "usage", Map.of("total_tokens", 7)));
+            exchange.sendResponseHeaders(200, body.length);
+            try (var out = exchange.getResponseBody()) { out.write(body); }
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1/chat/completions";
+            var service = new TenantModels(new LocalDesignModel(url,"mock","",""),db,credentials);
+            service.save(new Setting("mock",true,5,2,0));
+            source.setTenantId("42");
+            var schema = new FilterSchema(new String[]{"buyer:LIKE:text:购方"});
+            assertThrows(ServiceException.class, service::configuration);
+            assertEquals(new TenantModels.FilterStatus(true,false,1), service.filterStatus());
+            assertThrows(ServiceException.class, () -> service.filter("查星河",0,false,schema));
+            assertThrows(ServiceException.class, () -> service.filter("查星河",1,true,schema));
+            assertEquals(0, calls.get());
+            assertEquals(Map.of("buyer_LIKE","星河"),service.filter("查星河",1,false,schema));
+            assertThrows(ServiceException.class, () -> service.filter("查星河",1,false,schema));
+            source.setTenantId("17");
+            assertThrows(ServiceException.class, () -> service.filter("查星河",1,false,schema));
+            assertEquals(2, calls.get());
+            var rows = db.queryForList("select * from gen_ai_call where user_id='71' and tenant_id='0' and purpose='FILTER' and total_tokens=7");
+            assertEquals(2,rows.size());
+            assertFalse(rows.toString().contains("星河"));
+            assertTrue(rows.toString().contains("INVALID"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test void smartImportOnlySendsPendingHeadersAndAcceptsUniqueDeclaredTargets() {
+        var input = new HeaderMapping(List.of("客户名称","对接人","忽略项","备用负责人"),
+                List.of("name","","-",""),List.of(
+                new org.opsli.core.base.controller.SmartExcel.Column("name","名称",true,"文本"),
+                new org.opsli.core.base.controller.SmartExcel.Column("contact","联系人",true,"文本")));
+        assertFalse(input.input().contains("客户名称"));
+        assertFalse(input.input().contains("忽略项"));
+        assertTrue(input.input().contains("对接人"));
+        assertEquals(Map.of("2","contact"),input.parse(TableDraft.JSON.readTree("{\"2\":\"contact\"}")));
+        for (String json:List.of("{\"2\":\"name\"}","{\"2\":\"tenantId\"}","{\"1\":\"contact\"}",
+                "{\"3\":\"contact\"}","{\"2\":\"contact\",\"4\":\"contact\"}","[]"))
+            assertThrows(ServiceException.class, ()->input.parse(TableDraft.JSON.readTree(json)));
+        source.setTenantId("9");
+        when(client.filter(isNull(),isNull(),eq("one"),eq(20),eq(input.input()),same(input)))
+                .thenReturn(new LocalDesignModel.Reply(LocalDesignModel.Outcome.SUCCESS,
+                        new LocalDesignModel.Usage(2L,3L,5L),null,Map.of("2","contact")));
+        assertEquals(Map.of("2","contact"),models.matchHeaders(0,false,input));
+        assertEquals("IMPORT",db.queryForObject("select purpose from gen_ai_call",String.class));
+        assertThrows(ServiceException.class,()->models.matchHeaders(0,true,input));
+    }
 }
