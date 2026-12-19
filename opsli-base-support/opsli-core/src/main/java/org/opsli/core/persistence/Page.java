@@ -20,6 +20,8 @@ import com.github.pagehelper.PageHelper;
 import com.github.pagehelper.PageInfo;
 import com.github.pagehelper.PageSerializable;
 import lombok.Data;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import org.opsli.core.persistence.querybuilder.ListStatistics;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
@@ -45,6 +47,7 @@ public class Page<T extends BaseEntity,E extends ApiWrapper> extends PageSeriali
     private int pageSize = 10;
     /** 查询条件构造器 */
     private QueryWrapper<T> queryWrapper;
+    private ListStatistics.Result statistics;
 
     public Page(){
         super();
@@ -114,6 +117,7 @@ public class Page<T extends BaseEntity,E extends ApiWrapper> extends PageSeriali
         Page.PageData pageData = new PageData();
         pageData.setRows(this.getList());
         pageData.setTotal(this.getTotal());
+        pageData.setStatistics(statistics);
         return pageData;
     }
 
@@ -134,6 +138,9 @@ public class Page<T extends BaseEntity,E extends ApiWrapper> extends PageSeriali
 
         /** 行 */
         private List<?> rows;
+
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private ListStatistics.Result statistics;
 
     }
 

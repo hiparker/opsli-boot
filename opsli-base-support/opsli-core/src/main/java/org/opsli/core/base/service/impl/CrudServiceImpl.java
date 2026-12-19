@@ -35,6 +35,7 @@ import org.opsli.core.base.service.base.BaseService;
 import org.opsli.core.base.service.interfaces.CrudServiceInterface;
 import org.opsli.core.msg.CoreMsg;
 import org.opsli.core.persistence.Page;
+import org.opsli.core.persistence.querybuilder.ListStatistics;
 import org.opsli.core.persistence.querybuilder.GenQueryBuilder;
 import org.opsli.core.persistence.querybuilder.QueryBuilder;
 import org.opsli.core.persistence.querybuilder.chain.QueryDataPermsHandler;
@@ -233,6 +234,9 @@ public abstract class CrudServiceImpl<M extends BaseMapper<T>, T extends BaseEnt
     public Page<T,E> findPage(Page<T,E> page) {
         // 数据处理责任链
         QueryWrapper<T> qWrapper = this.addHandler(this.getEntityClass(), page.getQueryWrapper());
+        if (qWrapper instanceof ListStatistics<T> statistics && statistics.summarize(page, getBaseMapper())) {
+            return page;
+        }
         page.pageHelperBegin();
         try{
             List<T> list = super.list(qWrapper);

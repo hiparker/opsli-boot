@@ -18,11 +18,19 @@ package org.opsli.core.persistence.querybuilder;
 import cn.hutool.core.util.ReflectUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.apache.commons.lang3.StringUtils;
+import org.opsli.common.annotation.AiFilter;
 import org.opsli.common.constants.MyBatisConstants;
+import org.opsli.common.exception.ServiceException;
 import org.opsli.common.utils.FieldUtil;
 import org.opsli.core.base.entity.BaseEntity;
 import org.opsli.core.persistence.querybuilder.conf.WebQueryConf;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.servlet.HandlerMapping;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -113,7 +121,9 @@ public class WebQueryBuilder<T extends BaseEntity> implements QueryBuilder<T>{
 
     @Override
     public QueryWrapper<T> build() {
-        QueryWrapper<T> queryWrapper = new QueryWrapper<>();
+        QueryWrapper<T> queryWrapper = parameterMap != null
+                && (parameterMap.containsKey("statsGroup") || parameterMap.containsKey("statsKey"))
+                ? new ListStatistics<>(entityClazz, parameterMap, currentHandler()) : new QueryWrapper<>();
         return this.createQueryWrapper(queryWrapper);
     }
 
@@ -125,13 +135,30 @@ public class WebQueryBuilder<T extends BaseEntity> implements QueryBuilder<T>{
         if(this.parameterMap == null){
             return queryWrapper;
         }
+        Map<String, ListFilterFields.Field> groups = combinationFields();
         // order 排序次数 如果为0 则默认按照修改时间来排序
         int orderCount = 0;
         for (Map.Entry<String, String[]> stringEntry : this.parameterMap.entrySet()) {
             String keys = stringEntry.getKey();
             String[] values = stringEntry.getValue();
+            var field = groups.get(keys);
+            if (field != null && values != null && values.length > 0 && !StringUtils.isEmpty(values[0])) {
+                // 括号不能省略，避免 OR 越过其他字段及业务层附加的租户条件。
+                if (values.length > 1) {
+                    queryWrapper.and(group -> {
+                        for (int i = 0; i < values.length; i++) {
+                            if (i > 0) group.or();
+                            handlerValue(group, field.op(), field.name(), values[i]);
+                        }
+                    });
+                } else {
+                    String op = "RANGE".equals(field.op()) ? (keys.endsWith("_BEGIN") ? BEGIN : END) : field.op();
+                    handlerValue(queryWrapper, op, field.name(), values[0]);
+                }
+                continue;
+            }
             // 非空检测
-            if(StringUtils.isEmpty(keys) || values == null || StringUtils.isEmpty(values[0])){
+            if(StringUtils.isEmpty(keys) || values == null || values.length == 0 || StringUtils.isEmpty(values[0])){
                 continue;
             }
 
@@ -186,6 +213,39 @@ public class WebQueryBuilder<T extends BaseEntity> implements QueryBuilder<T>{
             }
         }
         return queryWrapper;
+    }
+
+    private static HandlerMethod currentHandler() {
+        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes context
+                && context.getRequest().getAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE)
+                        instanceof HandlerMethod handler) return handler;
+        return null;
+    }
+
+    /** 只在声明了筛选字段的请求上解释多值，其他列表保留原有参数语义。 */
+    private Map<String, ListFilterFields.Field> combinationFields() {
+        if (parameterMap.values().stream().noneMatch(v -> v != null && v.length > 1)) return Map.of();
+        var handler = currentHandler();
+        if (handler == null) return Map.of();
+        AiFilter declaration = handler.getBeanType().getAnnotation(AiFilter.class);
+        if (declaration == null) return Map.of();
+        var schema = new ListFilterFields(declaration.value());
+        var allowed = schema.fields();
+        var selected = new LinkedHashMap<String, Object>();
+        parameterMap.forEach((key, values) -> {
+            if (values == null || values.length == 0) return;
+            var field = allowed.get(key);
+            if (field == null) {
+                if (values.length > 1) throw new ServiceException(50181, "此字段不支持组合筛选");
+                return;
+            }
+            if (values.length == 1 && StringUtils.isEmpty(values[0])) return;
+            if (!validationField(field.name()) || values.length > ListFilterFields.MAX_OPTIONS)
+                throw new ServiceException(50181, "筛选字段已失效或选项超过 8 项");
+            selected.put(key, values.length == 1 ? values[0] : values);
+        });
+        schema.validate(JsonMapper.shared().valueToTree(selected));
+        return allowed;
     }
 
     /**
