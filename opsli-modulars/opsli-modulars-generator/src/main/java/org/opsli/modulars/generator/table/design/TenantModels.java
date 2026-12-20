@@ -16,6 +16,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -330,24 +331,64 @@ public class TenantModels {
         }
     }
 
-    public History history(int days, int page) {
-        if ((days != 1 && days != 7 && days != 30) || page < 1 || page > 100000) throw invalid("无效的统计周期或页码");
+    public record UsageGroup(String purpose, Summary summary) {}
+
+    private static final String COUNTS = """
+            COUNT(*), SUM(CASE WHEN outcome='SUCCESS' THEN 1 ELSE 0 END),
+            SUM(CASE WHEN outcome NOT IN ('SUCCESS','PENDING') THEN 1 ELSE 0 END),
+            SUM(CASE WHEN purpose='TEST' THEN 1 ELSE 0 END), SUM(total_tokens), COUNT(total_tokens)
+            """;
+
+    private static Summary counts(java.sql.ResultSet row) throws java.sql.SQLException {
+        return new Summary(row.getLong(1), row.getLong(2), row.getLong(3), row.getLong(4),
+                row.getObject(5) == null ? null : row.getLong(5), row.getLong(6));
+    }
+
+    private static List<Object> period(int days) {
         String tenant = Actor.current().tenant;
+        if (days != 1 && days != 7 && days != 30) throw invalid("无效的统计周期");
         var until = LocalDate.now(ZONE).plusDays(1).atStartOfDay();
-        var from = until.minusDays(days);
-        var summary = db.queryForObject("""
-                SELECT COUNT(*),SUM(CASE WHEN outcome='SUCCESS' THEN 1 ELSE 0 END),
-                       SUM(CASE WHEN outcome NOT IN ('SUCCESS','PENDING') THEN 1 ELSE 0 END),
-                       SUM(CASE WHEN purpose='TEST' THEN 1 ELSE 0 END),SUM(total_tokens),COUNT(total_tokens)
-                """ + PERIOD, (r, i) -> new Summary(r.getLong(1), r.getLong(2), r.getLong(3),
-                        r.getLong(4), r.getObject(5) == null ? null : r.getLong(5), r.getLong(6)), tenant, from, until);
-        var rows = db.query("""
-                SELECT started_at,user_id,model_name,purpose,outcome,elapsed_ms,prompt_tokens,completion_tokens,total_tokens
-                """ + PERIOD + "ORDER BY started_at DESC,id DESC LIMIT 10 OFFSET ?", (r,i) ->
-                new Call(r.getTimestamp(1).toLocalDateTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")),
-                        r.getString(2),r.getString(3),r.getString(4),r.getString(5),r.getObject(6,Long.class),
-                        r.getObject(7,Long.class),r.getObject(8,Long.class),r.getObject(9,Long.class)),
-                tenant, from, until, (page-1)*10);
-        return new History(summary, rows, page);
+        return new ArrayList<>(List.of(tenant, until.minusDays(days), until));
+    }
+
+    // 只返回各用途汇总，不读取明细或凭据。未上报 Token 的调用仍计入次数。
+    public List<UsageGroup> usage(int days) {
+        return db.query("SELECT " + COUNTS + ", purpose" + PERIOD + "GROUP BY purpose ORDER BY purpose",
+                (r, i) -> new UsageGroup(r.getString(7), counts(r)), period(days).toArray());
+    }
+
+    public History history(int days, int page) {
+        return history(days, page, "", "");
+    }
+
+    public History history(int days, int page, String purpose, String result) {
+        var args = period(days);
+        if (page < 1 || page > 100000) throw invalid("无效的页码");
+        String where = PERIOD;
+        if (!purpose.isEmpty()) {
+            if (!List.of("TEST", "DESIGN", "FILTER", "IMPORT").contains(purpose)) throw invalid("无效的调用用途");
+            where += "AND purpose=? ";
+            args.add(purpose);
+        }
+        where += switch (result) {
+            case "" -> "";
+            case "SUCCESS" -> "AND outcome='SUCCESS' ";
+            case "FAILED" -> "AND outcome NOT IN ('SUCCESS','PENDING') ";
+            case "PENDING" -> "AND outcome='PENDING' ";
+            default -> throw invalid("无效的调用结果");
+        };
+        String filter = where;
+        return transaction.execute(status -> {
+            var summary = db.queryForObject("SELECT " + COUNTS + filter, (r, i) -> counts(r), args.toArray());
+            args.add((page - 1) * 10);
+            var rows = db.query("""
+                    SELECT started_at,user_id,model_name,purpose,outcome,elapsed_ms,prompt_tokens,completion_tokens,total_tokens
+                    """ + filter + "ORDER BY started_at DESC,id DESC LIMIT 10 OFFSET ?", (r, i) ->
+                    new Call(r.getTimestamp(1).toLocalDateTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")),
+                            r.getString(2), r.getString(3), r.getString(4), r.getString(5), r.getObject(6, Long.class),
+                            r.getObject(7, Long.class), r.getObject(8, Long.class), r.getObject(9, Long.class)),
+                    args.toArray());
+            return new History(summary, rows, page);
+        });
     }
 }

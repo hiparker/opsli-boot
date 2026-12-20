@@ -10,9 +10,16 @@ import org.opsli.core.utils.UserUtil;
 import org.opsli.modulars.generator.table.design.TenantModels.Setting;
 import org.opsli.modulars.generator.table.web.ModelController;
 import org.opsli.modulars.generator.table.web.TableDesignController;
+import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.security.authorization.method.AuthorizationManagerBeforeMethodInterceptor;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.net.InetSocketAddress;
 import java.util.List;
@@ -22,6 +29,8 @@ import java.util.concurrent.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class TenantModelsTest {
     private final JdbcTemplate db = new JdbcTemplate(new DriverManagerDataSource(
@@ -130,6 +139,83 @@ class TenantModelsTest {
         assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM gen_ai_setting", Integer.class));
         assertEquals(0, models.configuration().usedToday());
         verify(client, never()).invoke(anyString(), anyInt(), anyString());
+    }
+
+    @Test void managementEndpointsRequireBothAuthoritiesAndUnswitchedPlatform() throws Exception {
+        var props = mock(GlobalProperties.class, RETURNS_DEEP_STUBS);
+        when(props.getGenerator().getEnable()).thenReturn(true);
+        var target = new ModelController(models);
+        ReflectionTestUtils.setField(target, "globalProperties", props);
+        var factory = new ProxyFactory(target);
+        factory.setProxyTargetClass(true);
+        factory.addAdvisor(AuthorizationManagerBeforeMethodInterceptor.preAuthorize());
+        var controller = (ModelController) factory.getProxy();
+        try {
+            var context = SecurityContextHolder.createEmptyContext();
+            SecurityContextHolder.setContext(context);
+            for (String permission : List.of("dev_generator_select", "dev_generator_model", "system_options_update")) {
+                context.setAuthentication(new TestingAuthenticationToken("actor", "", permission));
+                assertThrows(AccessDeniedException.class, controller::configuration);
+                assertThrows(AccessDeniedException.class, () -> controller.history(1, 1, "", ""));
+                assertThrows(AccessDeniedException.class, () -> controller.usage(1));
+                assertThrows(AccessDeniedException.class, () -> controller.testConnection(Map.of()));
+            }
+            context.setAuthentication(new TestingAuthenticationToken("actor", "",
+                    "dev_generator_select", "dev_generator_model"));
+            assertEquals(0, controller.configuration().getCode());
+            var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+            mvc.perform(get("/v1/generator/models/history").param("days", "7").param("page", "1"))
+                    .andExpect(status().isOk());
+            mvc.perform(get("/v1/generator/models/usage").param("days", "30"))
+                    .andExpect(status().isOk());
+            source.setSwitchTenantId("42");
+            assertThrows(ServiceException.class, controller::configuration);
+            assertThrows(ServiceException.class, () -> controller.history(1, 1, "", ""));
+            assertThrows(ServiceException.class, () -> controller.usage(1));
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test void usageAndFiltersCountTheWholePeriodWithoutCallingTheModel() {
+        assertTrue(models.usage(1).isEmpty());
+        var today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).atStartOfDay();
+        for (int i = 0; i < 16; i++) {
+            db.update("INSERT INTO gen_ai_call(id,tenant_id,user_id,model_name,purpose,outcome,started_at,total_tokens)"
+                            + " VALUES(?,?,?,?,?,?,?,?)",
+                    "id-" + i, i == 15 ? "42" : "0", "71", "one", i == 14 ? "IMPORT" : "FILTER",
+                    i == 11 ? "PENDING" : i == 12 ? "SUCCESS" : "TIMEOUT",
+                    i == 13 ? today.minusDays(1) : today, i == 12 ? 21L : null);
+        }
+        var usage = models.usage(1);
+        assertEquals(2, usage.size());
+        assertEquals(new TenantModels.UsageGroup("FILTER", new TenantModels.Summary(13,1,11,0,21L,1)), usage.getFirst());
+        assertNull(usage.getLast().summary().tokens());
+        assertEquals(14, models.usage(7).getFirst().summary().calls());
+        var failed = models.history(1,2,"FILTER","FAILED");
+        assertEquals(11, failed.summary().calls());
+        assertEquals(1, failed.rows().size());
+        assertEquals("TIMEOUT", failed.rows().getFirst().outcome());
+        assertEquals(1, models.history(1,1,"","PENDING").summary().calls());
+        assertEquals(1, models.history(1,1,"FILTER","SUCCESS").summary().calls());
+        assertTrue(models.history(1,1,"IMPORT","SUCCESS").rows().isEmpty());
+        assertThrows(ServiceException.class, () -> models.usage(0));
+        assertThrows(ServiceException.class, () -> models.history(1,1,"UNKNOWN",""));
+        assertThrows(ServiceException.class, () -> models.history(1,1,"","UNKNOWN"));
+        verifyNoInteractions(client);
+    }
+
+    @Test void usageAndLogsRejectTenantAndBothSwitchedIdentities() {
+        source.setTenantId("42");
+        assertThrows(ServiceException.class, () -> models.usage(1));
+        source.setTenantId("0");
+        source.setSwitchTenantId("42");
+        assertThrows(ServiceException.class, () -> models.usage(7));
+        source.setSwitchTenantId(null);
+        source.setSwitchTenantUserId("72");
+        assertThrows(ServiceException.class, () -> models.usage(30));
+        assertThrows(ServiceException.class, () -> models.history(1,1,"FILTER","SUCCESS"));
+        assertThrows(ServiceException.class, models::configuration);
     }
 
     @Test void datesPagingAndAggregate() {

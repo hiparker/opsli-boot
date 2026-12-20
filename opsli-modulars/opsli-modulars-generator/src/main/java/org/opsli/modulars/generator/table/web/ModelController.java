@@ -14,6 +14,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 
 import java.util.Map;
 
@@ -69,8 +70,16 @@ public class ModelController extends BaseRestController<GenTable, GenTableModel,
     }
 
     @GetMapping("/history")
-    public ResultWrapper<?> history(int days, int page) {
+    public ResultWrapper<?> history(int days, int page,
+                                    @RequestParam(defaultValue = "") String purpose,
+                                    @RequestParam(defaultValue = "") String result) {
         GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
-        return ResultWrapper.getSuccessResultWrapper(models.history(days, page));
+        return ResultWrapper.getSuccessResultWrapper(models.history(days, page, purpose, result));
+    }
+
+    @GetMapping("/usage")
+    public ResultWrapper<?> usage(int days) {
+        GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
+        return ResultWrapper.getSuccessResultWrapper(models.usage(days));
     }
 }
