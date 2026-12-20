@@ -14,7 +14,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.opsli.api.wrapper.system.user.UserModel;
-import org.opsli.common.annotation.AiFilter;
+import org.opsli.common.annotation.SmartTable;
 import org.opsli.common.exception.ServiceException;
 import org.opsli.core.base.entity.BaseEntity;
 import org.opsli.core.base.service.impl.CrudServiceImpl;
@@ -73,7 +73,7 @@ class ListStatisticsTest {
     @EnableMethodSecurity
     static class Security {}
 
-    @AiFilter({"invoiceNo:LIKE:text:号码","buyer:LIKE:text:购方","issued:RANGE:datetime:日期"})
+    @SmartTable({"invoiceNo:LIKE:text:号码","buyer:LIKE:text:购方","issued:RANGE:datetime:日期"})
     static class Controller {
         private final Service service;
         Controller(Service service) { this.service = service; }

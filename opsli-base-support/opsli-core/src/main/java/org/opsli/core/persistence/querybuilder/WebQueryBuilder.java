@@ -18,7 +18,6 @@ package org.opsli.core.persistence.querybuilder;
 import cn.hutool.core.util.ReflectUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.apache.commons.lang3.StringUtils;
-import org.opsli.common.annotation.AiFilter;
 import org.opsli.common.constants.MyBatisConstants;
 import org.opsli.common.exception.ServiceException;
 import org.opsli.common.utils.FieldUtil;
@@ -227,9 +226,9 @@ public class WebQueryBuilder<T extends BaseEntity> implements QueryBuilder<T>{
         if (parameterMap.values().stream().noneMatch(v -> v != null && v.length > 1)) return Map.of();
         var handler = currentHandler();
         if (handler == null) return Map.of();
-        AiFilter declaration = handler.getBeanType().getAnnotation(AiFilter.class);
+        var declaration = ListFilterFields.declarations(handler.getBeanType(), false);
         if (declaration == null) return Map.of();
-        var schema = new ListFilterFields(declaration.value());
+        var schema = new ListFilterFields(declaration);
         var allowed = schema.fields();
         var selected = new LinkedHashMap<String, Object>();
         parameterMap.forEach((key, values) -> {

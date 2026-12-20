@@ -3,7 +3,6 @@ package org.opsli.core.persistence.querybuilder;
 import cn.hutool.core.util.ReflectUtil;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import org.opsli.common.annotation.AiFilter;
 import org.opsli.common.exception.ServiceException;
 import org.opsli.common.utils.FieldUtil;
 import org.opsli.core.base.entity.BaseEntity;
@@ -41,11 +40,11 @@ public final class ListStatistics<T extends BaseEntity> extends QueryWrapper<T> 
     ListStatistics(Class<? extends BaseEntity> entity, Map<String, String[]> params, HandlerMethod handler) {
         if (handler == null || !"findPage".equals(handler.getMethod().getName())
                 || handler.getMethodAnnotation(PreAuthorize.class) == null) throw invalid();
-        var declaration = handler.getBeanType().getAnnotation(AiFilter.class);
+        var declaration = ListFilterFields.declarations(handler.getBeanType(), false);
         if (declaration == null) throw invalid();
         // 可选 SQL 过滤会把请求值转成小写，只接受能唯一映射回声明的字段。
         String requested = single(params.get("statsGroup"));
-        var candidates = new ListFilterFields(declaration.value()).fields().values().stream()
+        var candidates = new ListFilterFields(declaration).fields().values().stream()
                 .filter(f -> f.name().equalsIgnoreCase(requested)).distinct().toList();
         if (candidates.size() != 1) throw invalid();
         var spec = candidates.getFirst();

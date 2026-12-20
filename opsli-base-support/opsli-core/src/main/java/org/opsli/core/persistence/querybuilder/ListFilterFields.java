@@ -1,6 +1,8 @@
 package org.opsli.core.persistence.querybuilder;
 
 import org.opsli.api.wrapper.system.dict.DictWrapper;
+import org.opsli.common.annotation.AiFilter;
+import org.opsli.common.annotation.SmartTable;
 import org.opsli.common.exception.ServiceException;
 import org.opsli.core.utils.DictUtil;
 import tools.jackson.databind.JsonNode;
@@ -16,6 +18,14 @@ import java.util.*;
 /** 列表和模型转换共用字段声明。普通查询使用字典编码，模型返回字典名称。 */
 public final class ListFilterFields {
     public static final int MAX_OPTIONS = 8;
+    /** 新声明优先，显式关闭 AI 时不能回退到旧模块的 AI 授权。 */
+    public static String[] declarations(Class<?> controller, boolean forAi) {
+        var table = controller.getAnnotation(SmartTable.class);
+        if (table != null) return !forAi || table.ai() ? table.value() : null;
+        var legacy = controller.getAnnotation(AiFilter.class);
+        return legacy == null ? null : legacy.value();
+    }
+
     private static ServiceException invalid(String message) {
         return new ServiceException(50181, message);
     }
