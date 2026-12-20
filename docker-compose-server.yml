@@ -46,6 +46,7 @@ services:
     container_name: opsli-boot
     image: opsli-boot
     environment:
+      OPSLI_DESIGN_KEY_DIRECTORY: /var/lib/opsli-model/private
       TZ: Asia/Shanghai
       LANG: en_US.UTF-8
     command:
@@ -56,6 +57,10 @@ services:
       - --spring.profiles.active=test
     privileged: true
     volumes:
+      - opsli-model-keys:/var/lib/opsli-model
       - /www/wwwroot/demo.opsli.bedebug.com/backend/run:/usr/local/opsli/opsli-boot #挂载目录
     ports:
       - "7000:7000"
+
+volumes:
+  opsli-model-keys:

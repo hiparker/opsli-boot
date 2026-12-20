@@ -141,7 +141,7 @@ class MySqlSyncBuilderTest {
         assertEquals("varchar(30) NULL", snapshot.fields().getLast().actual());
         var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
         assertEquals(snapshot, mapper.readValue(mapper.writeValueAsBytes(snapshot), MySqlSyncBuilder.Snapshot.class));
-        for (String name : List.of("gen_inspection_history", "gen_ai_setting", "gen_ai_provider", "gen_ai_call")) {
+        for (String name : List.of("gen_inspection_history", "gen_ai_setting", "gen_ai_provider", "gen_ai_call", "gen_ai_global")) {
             assertThrows(GeneratorException.class, () -> {
                 var table = sample();
                 table.setTableName(name);

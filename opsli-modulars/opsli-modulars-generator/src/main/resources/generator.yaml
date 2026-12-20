@@ -10,6 +10,7 @@ opsli:
     - gen_ai_provider
     - gen_ai_setting
     - gen_ai_call
+    - gen_ai_global
     - gen_code_preset
     - gen_code_plan
     - gen_code_file
