@@ -30,6 +30,7 @@ import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class TenantModelsTest {
@@ -54,6 +55,9 @@ class TenantModelsTest {
                 prompt_tokens BIGINT,completion_tokens BIGINT,total_tokens BIGINT)
                 """);
         db.execute("CREATE TABLE gen_ai_provider(tenant_id VARCHAR PRIMARY KEY,endpoint VARCHAR,sealed_key VARCHAR)");
+        db.execute("CREATE TABLE gen_ai_global(id INT PRIMARY KEY,enabled BOOLEAN,allowed_endpoints TEXT,"
+                + "key_initialized BOOLEAN DEFAULT FALSE,version INT DEFAULT 0,updated_by VARCHAR)");
+        db.update("INSERT INTO gen_ai_global(id) VALUES(1)");
         source.setTenantId("0");
         source.setId("71");
         session = mockStatic(UserUtil.class);
@@ -163,6 +167,9 @@ class TenantModelsTest {
             context.setAuthentication(new TestingAuthenticationToken("actor", "",
                     "dev_generator_select", "dev_generator_model"));
             assertEquals(0, controller.configuration().getCode());
+            assertThrows(AccessDeniedException.class,controller::globalSettings);
+            assertThrows(AccessDeniedException.class,() -> controller.initializeKey(Map.of("version",0)));
+            assertThrows(AccessDeniedException.class,() -> controller.saveGlobalSettings(Map.of()));
             var mvc = MockMvcBuilders.standaloneSetup(controller).build();
             mvc.perform(get("/v1/generator/models/history").param("days", "7").param("page", "1"))
                     .andExpect(status().isOk());
@@ -573,5 +580,198 @@ class TenantModelsTest {
         assertEquals(Map.of("2","contact"),models.matchHeaders(0,false,input));
         assertEquals("IMPORT",db.queryForObject("select purpose from gen_ai_call",String.class));
         assertThrows(ServiceException.class,()->models.matchHeaders(0,true,input));
+    }
+
+    @Test void deploymentAndNewInstallFailClosedWithoutAUsableKey(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tmp) throws Exception {
+        var path = tmp.toRealPath().resolve("private");
+        var missing = new ModelCredentials("", "", "");
+        assertEquals("NO_DIRECTORY", missing.keyState(false));
+        assertEquals("RESTORE", new ModelCredentials("invalid", "",path.toString()).keyState(false));
+        var file = new ModelCredentials("", "", path.toString());
+        assertThrows(ServiceException.class, () -> file.validateEndpoints(List.of("https://localhost")));
+        assertThrows(ServiceException.class, () -> file.validateEndpoints(List.of("https://foo.local")));
+        assertThrows(ServiceException.class, () -> file.validateEndpoints(List.of(BASE + "/v1?key=x")));
+        assertThrows(ServiceException.class, () -> file.validateEndpoints(List.of("https://user@gateway.example.invalid")));
+        assertThrows(ServiceException.class, () -> file.validateEndpoints(java.util.Collections.nCopies(33,BASE)));
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            Callable<Boolean> create = () -> {
+                try { file.initializeKey(); return true; }
+                catch (ServiceException ignored) { return false; }
+            };
+            var one = pool.submit(create);
+            var two = pool.submit(create);
+            assertNotEquals(one.get(5,TimeUnit.SECONDS),two.get(5,TimeUnit.SECONDS));
+            assertEquals("READY",file.keyState(true));
+            java.nio.file.Files.setPosixFilePermissions(path.resolve("model.key"),
+                    java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+            assertEquals("RESTORE",file.keyState(true));
+            assertFalse(file.scoped(BASE+"/v1/chat/completions").ready());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private void asAdmin(Runnable test) {
+        String previous = UserUtil.SUPER_ADMIN;
+        try {
+            UserUtil.SUPER_ADMIN = "test-admin";
+            source.setUsername(UserUtil.SUPER_ADMIN);
+            test.run();
+        } finally {
+            UserUtil.SUPER_ADMIN = previous;
+        }
+    }
+
+    @Test void globalStopBlocksEveryNewInvocationBeforeQuotaAndPreservesSettings() {
+        asAdmin(() -> {
+            models.save(new Setting("two", true, 8, 7, 0));
+            var global = models.globalSettings();
+            assertTrue(global.view().enabled());
+            assertEquals("EXTERNAL", global.view().keyState());
+            global.save(Map.of("enabled", false, "version", 0, "endpoints", List.of(BASE)));
+            assertFalse(models.configuration().globalEnabled());
+            assertTrue(models.configuration().setting().enabled());
+            assertFalse(models.available());
+            assertFalse(models.filterStatus().enabled());
+            assertThrows(ServiceException.class, () -> models.generate("测试"));
+            assertThrows(ServiceException.class, () -> models.test(1));
+            assertThrows(ServiceException.class, () -> models.generateRemote("测试",1));
+            var headers = new HeaderMapping(List.of("姓名"),List.of(""),List.of(
+                    new org.opsli.core.base.controller.SmartExcel.Column("name","名称",true,"文本")));
+            var schema = mock(FilterSchema.class);
+            when(schema.input("测试")).thenReturn("测试");
+            source.setTenantId("9");
+            assertThrows(ServiceException.class, () -> models.matchHeaders(1,false,headers));
+            assertThrows(ServiceException.class, () -> models.filter("测试",1,false,schema));
+            source.setTenantId("0");
+            assertEquals(0,models.history(1,1).summary().calls());
+            verify(client,never()).invoke(anyString(),anyInt(),anyString());
+            assertThrows(ServiceException.class, () -> global.save(Map.of("enabled",true,"version",0,"endpoints",List.of())));
+            assertFalse(global.view().enabled());
+            global.save(Map.of("enabled", true, "version", 1, "endpoints", List.of()));
+            assertTrue(models.available());
+            models.generate("测试");
+            assertEquals(1, models.configuration().usedToday());
+        });
+    }
+
+    @Test void globalPolicyCannotExpandDeploymentOrBypassPlatformIdentity() {
+        var global = models.globalSettings();
+        assertThrows(ServiceException.class, global::view);
+        asAdmin(() -> {
+            source.setSwitchTenantId("13");
+            assertThrows(ServiceException.class, global::view);
+            assertThrows(ServiceException.class, () -> global.initializeKey(0));
+            source.setSwitchTenantId(null);
+            for (var bad : List.of(List.of("https://other.example.invalid"),List.of(BASE,BASE+"/v1"),
+                    List.of(BASE+"?apiKey=x"), List.of("http://example.invalid"))) {
+                assertThrows(ServiceException.class, () -> global.save(Map.of("enabled",true,"endpoints",bad,"version",0)));
+            }
+            assertThrows(ServiceException.class, () -> global.initializeKey(0));
+            models.saveCustom(custom(0,BASE,"fake-credential"));
+            global.save(Map.of("enabled",true,"endpoints",List.of(),"version",0));
+            assertFalse(models.capabilities().remoteModel());
+            assertFalse(models.configuration().customReady());
+            assertTrue(models.configuration().keyConfigured());
+            assertThrows(ServiceException.class, () -> models.test(1));
+            assertEquals(0, models.configuration().usedToday());
+        });
+    }
+
+    @Test void initIsPrivateDurableAndNeverOverwritesOrSilentlyRekeys(@org.junit.jupiter.api.io.TempDir java.nio.file.Path temp) throws Exception {
+        var directory = temp.toRealPath().resolve("keys");
+        var vault = new ModelCredentials("", "", directory.toString());
+        var service = new TenantModels(client,db,vault);
+        when(client.configured()).thenReturn(false);
+        var global = service.globalSettings();
+        asAdmin(() -> {
+            assertFalse(global.view().enabled());
+            assertEquals("EMPTY", global.view().keyState());
+            global.initializeKey(0);
+            assertEquals("READY", global.view().keyState());
+            assertThrows(ServiceException.class, () -> global.initializeKey(1));
+            assertThrows(ServiceException.class, () -> global.save(Map.of("enabled",true,"version",1,
+                    "endpoints",List.of("https://127.0.0.1"))));
+            global.save(Map.of("enabled",true,"version",1,"endpoints",List.of(BASE)));
+            assertTrue(service.configuration().customReady());
+            service.saveCustom(custom(0, BASE, "fake-credential"));
+            assertTrue(service.capabilities().remoteModel());
+        });
+        var file = directory.resolve("model.key");
+        assertEquals("rw-------",java.nio.file.attribute.PosixFilePermissions.toString(java.nio.file.Files.getPosixFilePermissions(file)));
+        var restarted = new ModelCredentials("", "", directory.toString()).scoped(BASE+"/v1/chat/completions");
+        assertEquals("fake-credential",restarted.open("0",BASE,db.queryForObject("SELECT sealed_key FROM gen_ai_provider",String.class)));
+        java.nio.file.Files.delete(file);
+        asAdmin(() -> {
+            assertEquals("RESTORE",global.view().keyState());
+            assertThrows(ServiceException.class, () -> global.initializeKey(2));
+            assertFalse(service.filterStatus().enabled());
+        });
+    }
+
+    @Test void initializingWithDeploymentAllowlistDoesNotEnableModels(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tmp) throws Exception {
+        when(client.configured()).thenReturn(false);
+        var vault = new ModelCredentials("", BASE, tmp.toRealPath().resolve("keys").toString());
+        var service = new TenantModels(client,db,vault);
+        asAdmin(() -> {
+            assertFalse(service.globalSettings().view().enabled());
+            service.globalSettings().initializeKey(0);
+            assertTrue(service.configuration().customReady());
+            assertFalse(service.configuration().globalEnabled());
+            service.saveCustom(custom(0,BASE,"fake-credential"));
+            assertFalse(service.filterStatus().enabled());
+            assertThrows(ServiceException.class, () -> service.test(1));
+            assertEquals(0, service.configuration().usedToday());
+        });
+    }
+
+    @Test void adminPolicyApiDoesNotExposeKeyAndChecksVersion(@org.junit.jupiter.api.io.TempDir java.nio.file.Path temp) throws Exception {
+        var path = temp.toRealPath().resolve("private");
+        var settings = new TenantModels(client, db, new ModelCredentials("", "", path.toString()));
+        var target = new ModelController(settings);
+        var props = mock(GlobalProperties.class, RETURNS_DEEP_STUBS);
+        when(props.getGenerator().getEnable()).thenReturn(true);
+        when(props.isEnableDemo()).thenReturn(true);
+        ReflectionTestUtils.setField(target,"globalProperties",props);
+        var factory = new ProxyFactory(target);
+        factory.setProxyTargetClass(true);
+        factory.addAdvisor(AuthorizationManagerBeforeMethodInterceptor.preAuthorize());
+        var controller = (ModelController) factory.getProxy();
+        var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        String previous = UserUtil.SUPER_ADMIN;
+        String uri = "/v1/generator/models/global";
+        try {
+            UserUtil.SUPER_ADMIN = "test-admin";
+            session.when(UserUtil::getUser).thenReturn(source);
+            SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken("actor","",
+                    "dev_generator_select","dev_generator_model","system_options_select","system_options_update"));
+            source.setUsername("other");
+            assertThrows(ServiceException.class, controller::globalSettings);
+            assertThrows(ServiceException.class, () -> controller.initializeKey(Map.of("version",0)));
+            source.setUsername(UserUtil.SUPER_ADMIN);
+            var init = mvc.perform(post(uri+"/initialize").contentType("application/json").content("{\"version\":0}"))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            var key = java.nio.file.Files.readString(path.resolve("model.key"));
+            assertFalse(init.contains(key));
+            var saved = mvc.perform(post(uri).contentType("application/json")
+                    .content("{\"version\":1,\"enabled\":false,\"endpoints\":[]}"))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            assertFalse(saved.contains(key));
+            var json = mvc.perform(get(uri)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            assertFalse(json.contains(key));
+            var data = TableDraft.JSON.readTree(json).get("data");
+            assertEquals("READY",data.get("keyState").asString());
+            assertFalse(data.get("enabled").asBoolean());
+            assertEquals(2,data.get("version").asInt());
+            assertTrue(data.get("endpoints").isArray());
+            assertThrows(ServiceException.class, () -> controller.saveGlobalSettings(Map.of("enabled",true,
+                    "version",1,"endpoints",List.of())));
+            source.setSwitchTenantUserId("7");
+            assertThrows(ServiceException.class, controller::globalSettings);
+        } finally {
+            UserUtil.SUPER_ADMIN = previous;
+            SecurityContextHolder.clearContext();
+        }
     }
 }

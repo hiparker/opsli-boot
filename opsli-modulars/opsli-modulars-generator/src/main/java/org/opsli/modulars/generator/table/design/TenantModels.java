@@ -31,17 +31,19 @@ public class TenantModels {
     private static final String CONFIG = "SELECT model_name,enabled,timeout_seconds,daily_limit,version FROM gen_ai_setting WHERE tenant_id=?";
     private static final String PERIOD = " FROM gen_ai_call WHERE tenant_id=? AND started_at>=? AND started_at<? ";
     private final LocalDesignModel client;
-    private final ModelCredentials credentials;
+    private final AiGlobalSettings global;
     private final JdbcTemplate db;
     private final TransactionTemplate transaction;
     private final Semaphore slots = new Semaphore(2);
 
     public TenantModels(LocalDesignModel client, JdbcTemplate db, ModelCredentials credentials) {
-        this.credentials = credentials;
         this.client = client;
         this.db = db;
         transaction = new TransactionTemplate(new DataSourceTransactionManager(Objects.requireNonNull(db.getDataSource())));
+        global = new AiGlobalSettings(db, transaction, credentials, client);
     }
+
+    public AiGlobalSettings globalSettings() { return global; }
 
     private record Actor(String tenant, String user) {
         static Actor current() {
@@ -52,7 +54,7 @@ public class TenantModels {
 
     public record Setting(String model, boolean enabled, int timeoutSeconds, int dailyLimit, int version) {}
     public record Configuration(Setting setting, List<String> models, boolean configured, long usedToday,
-                                boolean customReady, String endpoint, boolean keyConfigured, boolean permitted) {}
+                                boolean customReady, String endpoint, boolean keyConfigured, boolean permitted, boolean globalEnabled) {}
     public record Capabilities(boolean localModel, boolean remoteModel, String host, String model, int version,
                                boolean relations, boolean saveRelations) {}
     private record Provider(String endpoint, String sealed) {
@@ -89,11 +91,13 @@ public class TenantModels {
     public Configuration configuration() {
         String tenant = Actor.current().tenant;
         return transaction.execute(status -> {
+            var policy = global.read(false);
+            var credentials = policy.credentials();
             Setting setting = read(tenant, false);
             Provider provider = provider(tenant);
             return new Configuration(setting, client.models(), client.configured(), used(tenant, LocalDate.now(ZONE)),
                     credentials.ready(), provider == null ? "" : provider.endpoint, provider != null,
-                    provider != null && credentials.allowed(provider.endpoint));
+                    provider != null && credentials.allowed(provider.endpoint), policy.enabled());
         });
     }
 
@@ -110,10 +114,12 @@ public class TenantModels {
 
     private Capabilities capabilities(String tenant) {
         return transaction.execute(status -> {
+            var policy = global.read(false);
+            var credentials = policy.credentials();
             Setting setting = read(tenant, false);
             Provider provider = provider(tenant);
-            boolean local = setting.enabled && provider == null && client.configured() && client.models().contains(setting.model);
-            boolean remote = setting.enabled && provider != null && credentials.allowed(provider.endpoint);
+            boolean local = policy.enabled() && setting.enabled && provider == null && client.configured() && client.models().contains(setting.model);
+            boolean remote = policy.enabled() && setting.enabled && provider != null && credentials.allowed(provider.endpoint);
             return new Capabilities(local, remote, remote ? URI.create(provider.endpoint).getAuthority() : "",
                     local || remote ? setting.model : "", setting.version, true, true);
         });
@@ -167,7 +173,7 @@ public class TenantModels {
         fields.remove("apiKey");
         Setting next = parse(fields);
         if (!next.model.matches("[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")) throw invalid("模型名称格式有误");
-        persist(next, credentials.endpoint(url.strip()), secret, false);
+        persist(next, url.strip(), secret, false);
     }
 
     public void removeCustom(int version) {
@@ -176,11 +182,13 @@ public class TenantModels {
                 null, null, true);
     }
 
-    private void persist(Setting next, String endpoint, String secret, boolean remove) {
+    private void persist(Setting next, String address, String secret, boolean remove) {
         if (next.timeoutSeconds < 1 || next.timeoutSeconds > 20 || next.dailyLimit < 1 || next.dailyLimit > 10000)
             throw invalid("超时须为 1 至 20 秒，每日额度须为 1 至 10000 次");
         var actor = Actor.current();
         transaction.executeWithoutResult(status -> {
+            var credentials = global.read(true).credentials();
+            String endpoint = address == null ? null : credentials.endpoint(address);
             if (next.version == 0) initialize(actor);
             if (db.update("""
                     UPDATE gen_ai_setting SET model_name=?,enabled=?,timeout_seconds=?,daily_limit=?,updated_by=?,version=version+1
@@ -265,7 +273,9 @@ public class TenantModels {
         boolean test = expected == Destination.CONNECTION_TEST;
         var actor = schema == null ? Actor.current()
                 : new Actor(TenantUtil.SUPER_ADMIN_TENANT_ID, TenantDictionary.scope().user());
-        if (!client.configured() && !credentials.ready()) throw invalid("模型服务未配置");
+        var initial = global.read(false);
+        if (!initial.enabled()) throw invalid("AI 全局开关已关闭，无法调用模型");
+        if (!client.configured() && !initial.credentials().ready()) throw invalid("模型服务未配置");
         if (!slots.tryAcquire()) throw invalid("模型繁忙，请稍后重试");
         try {
             String id = UUID.randomUUID().toString();
@@ -276,11 +286,19 @@ public class TenantModels {
                 if (!client.configured() || client.defaultModel().isEmpty()) throw invalid("平台尚未选择本机模型");
                 initialize(actor);
             }
+            var candidate = provider(actor.tenant);
+            if (candidate != null && initial.credentials().allowed(candidate.endpoint))
+                initial.credentials().checkDestination(candidate.endpoint);
             Target target = transaction.execute(status -> {
+                var policy = global.read(true);
+                if (!policy.enabled()) throw invalid("AI 全局开关已关闭，无法调用模型");
+                if (policy.version() != initial.version()) throw new ServiceException(CoreMsg.SQL_EXCEPTION_UPDATE_CONFLICT);
+                var credentials = policy.credentials();
                 var current = read(actor.tenant, true);
                 if (version != null && version != current.version)
                     throw new ServiceException(CoreMsg.SQL_EXCEPTION_UPDATE_CONFLICT);
                 var provider = provider(actor.tenant);
+                if (!Objects.equals(provider, candidate)) throw new ServiceException(CoreMsg.SQL_EXCEPTION_UPDATE_CONFLICT);
                 if (!test && (expected == Destination.REMOTE) != (provider != null))
                     throw invalid("模型服务已变更，请重新打开助手确认发送目标");
                 if (!test && !current.enabled) throw invalid("平台未启用模型，请联系管理员在模型管理中启用");

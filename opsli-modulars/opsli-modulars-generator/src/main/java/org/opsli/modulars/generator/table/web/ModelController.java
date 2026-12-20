@@ -27,6 +27,31 @@ public class ModelController extends BaseRestController<GenTable, GenTableModel,
         this.models = models;
     }
 
+    private static final String ADMIN = "hasAuthority('dev_generator_select') and hasAuthority('dev_generator_model')"
+            + " and hasAuthority('system_options_select') and hasAuthority('system_options_update')";
+
+    @GetMapping("/global")
+    @PreAuthorize(ADMIN)
+    public ResultWrapper<?> globalSettings() {
+        return ResultWrapper.getSuccessResultWrapper(models.globalSettings().view());
+    }
+
+    @PostMapping("/global")
+    @PreAuthorize(ADMIN)
+    public ResultWrapper<?> saveGlobalSettings(@RequestBody Map<String, Object> input) {
+        super.demoError();
+        models.globalSettings().save(input);
+        return ResultWrapper.getSuccessResultWrapper(true);
+    }
+
+    @PostMapping("/global/initialize")
+    @PreAuthorize(ADMIN)
+    public ResultWrapper<?> initializeKey(@RequestBody Map<String, Object> input) {
+        super.demoError();
+        models.globalSettings().initializeKey(TenantModels.testVersion(input));
+        return ResultWrapper.getSuccessResultWrapper(true);
+    }
+
     @GetMapping("/configuration")
     public ResultWrapper<?> configuration() {
         GeneratorHandleUtil.judgeGeneratorEnable(super.globalProperties);
