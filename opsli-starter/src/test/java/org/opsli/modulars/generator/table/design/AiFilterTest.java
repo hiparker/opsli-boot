@@ -14,7 +14,6 @@ import org.opsli.modulars.system.options.web.SysOptionsRestController;
 import org.opsli.modulars.system.role.web.RoleRestController;
 import org.opsli.modulars.test.web.TestRestController;
 import org.opsli.common.exception.ServiceException;
-import org.opsli.core.autoconfigure.properties.GlobalProperties;
 import org.opsli.core.utils.DictUtil;
 import org.opsli.modulars.search.AiFilterController;
 import org.springframework.security.access.AccessDeniedException;
@@ -168,7 +167,7 @@ class AiFilterTest {
     @Test void checkRealHandlerAndEffectivePermissionBeforeAnyCall() throws Exception {
         var models = mock(TenantModels.class);
         var handlers = mock(RequestMappingHandlerMapping.class);
-        var controller = new AiFilterController(models, new GlobalProperties(), () -> handlers);
+        var controller = new AiFilterController(models, () -> handlers);
         var input = Map.<String,Object>of("resource","biz/invoice","text","查询甲","version",0,"remote",false);
         var context = SecurityContextHolder.getContext();
         context.setAuthentication(new TestingAuthenticationToken("a","", "dev_generator_select"));
@@ -189,6 +188,7 @@ class AiFilterTest {
         }
         follow.put("current", Map.of("buyer_LIKE","甲"));
         context.setAuthentication(new TestingAuthenticationToken("a","", "other_select"));
+        assertThrows(AccessDeniedException.class, () -> controller.capabilities("biz/invoice"));
         assertThrows(AccessDeniedException.class, () -> controller.parse(follow));
         verifyNoInteractions(models);
         context.setAuthentication(new TestingAuthenticationToken("b","", "biz_invoice_select"));
@@ -213,7 +213,7 @@ class AiFilterTest {
     @Test void legacyPathUsesActualListPermissionAndSystemTablesStayLocal() throws Exception {
         var models = mock(TenantModels.class);
         var handlers = mock(RequestMappingHandlerMapping.class);
-        var controller = new AiFilterController(models, new GlobalProperties(), () -> handlers);
+        var controller = new AiFilterController(models, () -> handlers);
         when(handlers.getHandlerMethods()).thenReturn(Map.of(
                 RequestMappingInfo.paths("/restricted/findPage").build(),
                 new HandlerMethod(new RestrictedList(), RestrictedList.class.getMethod("findPage")),
@@ -229,7 +229,9 @@ class AiFilterTest {
         verifyNoInteractions(models);
         context.setAuthentication(new TestingAuthenticationToken("a","", "gentest_test_select"));
         controller.capabilities("test");
-        verify(models).filterStatus();
+        verify(models).filterAvailability();
+        controller.parse(Map.of("resource","test","text","名称包含乙","version",1,"remote",true));
+        verify(models).filter(eq("名称包含乙"),eq(1),eq(true),any(FilterSchema.class));
     }
 
     @AiFilter("buyer:LIKE:text:购方")

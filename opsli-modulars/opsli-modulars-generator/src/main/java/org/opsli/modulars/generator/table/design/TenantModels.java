@@ -112,16 +112,47 @@ public class TenantModels {
         return new FilterStatus(state.localModel || state.remoteModel, state.remoteModel, state.version);
     }
 
+    /** 业务筛选只返回可用性和面向用户的原因，不下发平台模型或服务信息。 */
+    public record FilterAvailability(boolean enabled, boolean remote, int version, String reason) {}
+
+    public FilterAvailability filterAvailability() {
+        String tenant = TenantUtil.SUPER_ADMIN_TENANT_ID;
+        return transaction.execute(status -> {
+            var policy = global.read(false);
+            var setting = read(tenant, false);
+            var provider = provider(tenant);
+            String reason = unavailableReason(policy, setting, provider);
+            // 这里只做只读预检，实际调用仍在锁内复核并占用额度。
+            if (reason == null && used(tenant, LocalDate.now(ZONE)) >= setting.dailyLimit)
+                reason = "平台今日 AI 调用额度已用完，北京时间零点重置";
+            return new FilterAvailability(reason == null, reason == null && provider != null, setting.version, reason);
+        });
+    }
+
+    private String unavailableReason(AiGlobalSettings.Policy policy, Setting setting, Provider provider) {
+        if (!policy.enabled()) return "平台已关闭 AI 服务";
+        if (setting.model == null || setting.model.isBlank()) return "平台尚未配置可用模型";
+        if (!setting.enabled) return "平台尚未启用模型调用";
+        if (provider == null) {
+            if (!client.configured() || !client.models().contains(setting.model))
+                return "平台当前选择的模型不可用，请联系管理员检查配置";
+        } else if (!policy.credentials().allowed(provider.endpoint)) {
+            return policy.credentials().permitsEndpoint(provider.endpoint)
+                    ? "模型加密密钥不可用，请联系管理员"
+                    : "平台未允许当前模型服务地址，请联系管理员";
+        }
+        return null;
+    }
+
     private Capabilities capabilities(String tenant) {
         return transaction.execute(status -> {
             var policy = global.read(false);
-            var credentials = policy.credentials();
             Setting setting = read(tenant, false);
             Provider provider = provider(tenant);
-            boolean local = policy.enabled() && setting.enabled && provider == null && client.configured() && client.models().contains(setting.model);
-            boolean remote = policy.enabled() && setting.enabled && provider != null && credentials.allowed(provider.endpoint);
-            return new Capabilities(local, remote, remote ? URI.create(provider.endpoint).getAuthority() : "",
-                    local || remote ? setting.model : "", setting.version, true, true);
+            boolean available = unavailableReason(policy, setting, provider) == null;
+            boolean remote = available && provider != null;
+            return new Capabilities(available && !remote, remote, remote ? URI.create(provider.endpoint).getAuthority() : "",
+                    available ? setting.model : "", setting.version, true, true);
         });
     }
 

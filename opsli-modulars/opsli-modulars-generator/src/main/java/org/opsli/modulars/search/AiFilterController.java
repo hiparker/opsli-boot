@@ -3,10 +3,7 @@ package org.opsli.modulars.search;
 import org.opsli.api.base.result.ResultWrapper;
 import org.opsli.common.annotation.ApiRestController;
 import org.opsli.common.exception.ServiceException;
-import org.opsli.core.autoconfigure.properties.GlobalProperties;
-import org.opsli.core.msg.CoreMsg;
 import org.opsli.core.persistence.querybuilder.ListFilterFields;
-import org.opsli.core.utils.UserUtil;
 import org.opsli.modulars.generator.table.design.FilterSchema;
 import org.opsli.modulars.generator.table.design.TenantModels;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -27,13 +24,11 @@ import java.util.regex.Pattern;
 public class AiFilterController {
     private static final Pattern SELECT_RULE = Pattern.compile("hasAuthority\\('([a-zA-Z0-9_]+_select)'\\)");
     private final TenantModels models;
-    private final GlobalProperties properties;
     private final ObjectFactory<RequestMappingHandlerMapping> mapping;
 
-    public AiFilterController(TenantModels models, GlobalProperties properties,
+    public AiFilterController(TenantModels models,
                               @Qualifier("requestMappingHandlerMapping") ObjectFactory<RequestMappingHandlerMapping> mapping) {
         this.models = models;
-        this.properties = properties;
         this.mapping = mapping;
     }
 
@@ -56,8 +51,6 @@ public class AiFilterController {
             if (!match.matches()) continue;
             String permission = match.group(1);
             if (auth.getAuthorities().stream().noneMatch(a -> permission.equals(a.getAuthority()))) continue;
-            if (properties.isEnableDemo() && !UserUtil.SUPER_ADMIN.equals(UserUtil.getUser().getUsername()))
-                throw new ServiceException(CoreMsg.EXCEPTION_ENABLE_DEMO);
             return new FilterSchema(filters);
         }
         throw new AccessDeniedException("无权使用该列表的 AI 筛选");
@@ -66,7 +59,7 @@ public class AiFilterController {
     @GetMapping("/capabilities")
     public ResultWrapper<?> capabilities(@RequestParam String resource) {
         authorize(resource);
-        return ResultWrapper.getSuccessResultWrapper(models.filterStatus());
+        return ResultWrapper.getSuccessResultWrapper(models.filterAvailability());
     }
 
     @PostMapping("/parse")

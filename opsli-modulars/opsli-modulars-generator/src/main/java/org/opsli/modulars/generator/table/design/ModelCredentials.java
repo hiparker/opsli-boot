@@ -126,9 +126,12 @@ public final class ModelCredentials {
         return normalized != null && (allowPublic ? accepts(normalized) : destinations.contains(normalized));
     }
 
+    boolean permitsEndpoint(String url) {
+        return permits(normalize(url));
+    }
+
     boolean allowed(String url) {
-        String normalized = normalize(url);
-        return permits(normalized) && keys.read() != null;
+        return permitsEndpoint(url) && keys.read() != null;
     }
 
     String endpoint(String input) {

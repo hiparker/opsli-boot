@@ -10,6 +10,7 @@ import org.opsli.core.utils.UserUtil;
 import org.opsli.modulars.generator.table.design.TenantModels.Setting;
 import org.opsli.modulars.generator.table.web.ModelController;
 import org.opsli.modulars.generator.table.web.TableDesignController;
+import org.opsli.modulars.search.AiFilterController;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -20,6 +21,9 @@ import org.springframework.security.authorization.method.AuthorizationManagerBef
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 import java.net.InetSocketAddress;
 import java.util.List;
@@ -520,6 +524,17 @@ class TenantModelsTest {
         }
     }
 
+    @Test void filterExplainsMissingDisabledAndRemovedModelsWithoutInvokingThem() {
+        when(client.defaultModel()).thenReturn("");
+        assertEquals("平台尚未配置可用模型", models.filterAvailability().reason());
+        models.save(new Setting("one", false, 5, 3, 0));
+        assertEquals("平台尚未启用模型调用", models.filterAvailability().reason());
+        models.save(new Setting("one", true, 5, 3, 1));
+        when(client.models()).thenReturn(List.of("two"));
+        assertEquals("平台当前选择的模型不可用，请联系管理员检查配置", models.filterAvailability().reason());
+        assertEquals(0, db.queryForObject("select count(*) from gen_ai_call", Integer.class));
+    }
+
     @Test void businessFilterUsesOnePlatformCallWithoutDesignPrivilegesOrStoredText() throws Exception {
         var calls = new java.util.concurrent.atomic.AtomicInteger();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -543,13 +558,23 @@ class TenantModelsTest {
             source.setTenantId("42");
             var schema = new FilterSchema(new String[]{"buyer:LIKE:text:购方"});
             assertThrows(ServiceException.class, service::configuration);
-            assertEquals(new TenantModels.FilterStatus(true,false,1), service.filterStatus());
+            var handlers = mock(RequestMappingHandlerMapping.class);
+            when(handlers.getHandlerMethods()).thenReturn(Map.of(RequestMappingInfo.paths("/findPage").build(),
+                    new HandlerMethod(new AiFilterTest.ListController(), AiFilterTest.ListController.class.getMethod("findPage"))));
+            var controller = new AiFilterController(service, () -> handlers);
+            SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken("user","", "biz_invoice_select"));
+            assertEquals(new TenantModels.FilterAvailability(true,false,1,null),
+                    controller.capabilities("biz/invoice").getData());
             assertThrows(ServiceException.class, () -> service.filter("查星河",0,false,schema));
             assertThrows(ServiceException.class, () -> service.filter("查星河",1,true,schema));
             assertEquals(0, calls.get());
-            assertEquals(Map.of("buyer_LIKE","星河"),service.filter("查星河",1,false,schema));
+            assertEquals(Map.of("buyer_LIKE","星河"),controller.parse(Map.of(
+                    "resource","biz/invoice","text","查星河","version",1,"remote",false)).getData());
+            assertTrue(service.filterAvailability().enabled());
             assertThrows(ServiceException.class, () -> service.filter("查星河",1,false,schema));
             source.setTenantId("17");
+            assertEquals(new TenantModels.FilterAvailability(false,false,1,"平台今日 AI 调用额度已用完，北京时间零点重置"),
+                    controller.capabilities("biz/invoice").getData());
             assertThrows(ServiceException.class, () -> service.filter("查星河",1,false,schema));
             assertEquals(2, calls.get());
             var rows = db.queryForList("select * from gen_ai_call where user_id='71' and tenant_id='0' and purpose='FILTER' and total_tokens=7");
@@ -557,6 +582,7 @@ class TenantModelsTest {
             assertFalse(rows.toString().contains("星河"));
             assertTrue(rows.toString().contains("INVALID"));
         } finally {
+            SecurityContextHolder.clearContext();
             server.stop(0);
         }
     }
@@ -634,6 +660,7 @@ class TenantModelsTest {
             assertTrue(models.configuration().setting().enabled());
             assertFalse(models.available());
             assertFalse(models.filterStatus().enabled());
+            assertEquals("平台已关闭 AI 服务", models.filterAvailability().reason());
             assertThrows(ServiceException.class, () -> models.generate("测试"));
             assertThrows(ServiceException.class, () -> models.test(1));
             assertThrows(ServiceException.class, () -> models.generateRemote("测试",1));
@@ -691,9 +718,11 @@ class TenantModelsTest {
             global.save(Map.of("enabled", true, "allowlistEnabled", false, "version", 0));
             service.saveCustom(custom(0, BASE, "fake-credential"));
             assertTrue(service.capabilities().remoteModel());
+            assertEquals(new TenantModels.FilterAvailability(true,true,1,null), service.filterAvailability());
             String another = BASE + "/second/v1";
             global.save(Map.of("enabled", true, "allowlistEnabled", true, "version", 1, "endpoints", List.of(another)));
             assertFalse(service.configuration().permitted());
+            assertEquals("平台未允许当前模型服务地址，请联系管理员", service.filterAvailability().reason());
             assertThrows(ServiceException.class, () -> service.test(1));
             assertEquals(0, service.configuration().usedToday());
             assertThrows(ServiceException.class, () -> global.save(Map.of("enabled", true, "allowlistEnabled", false, "version", 1)));
@@ -774,6 +803,7 @@ class TenantModelsTest {
             assertEquals("RESTORE",global.view().keyState());
             assertThrows(ServiceException.class, () -> global.initializeKey(2));
             assertFalse(service.filterStatus().enabled());
+            assertEquals("模型加密密钥不可用，请联系管理员", service.filterAvailability().reason());
         });
     }
 
