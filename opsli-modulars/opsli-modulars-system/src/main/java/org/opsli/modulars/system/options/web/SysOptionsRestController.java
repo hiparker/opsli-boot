@@ -60,6 +60,7 @@ import java.util.Optional;
  */
 @Tag(name = OptionsApi.TITLE)
 @Slf4j
+@org.opsli.common.annotation.SmartTable({"optionCode:EQ:text:参数编码", "optionName:LIKE:text:参数名称"})
 @ApiRestController("/{ver}/system/options")
 public class SysOptionsRestController extends BaseRestController<SysOptions, OptionsModel, ISysOptionsService>
     implements OptionsApi {

@@ -49,6 +49,8 @@ import java.util.Optional;
  */
 @Tag(name = "角色管理")
 @Slf4j
+@org.opsli.common.annotation.SmartTable({"roleCode:EQ:text:角色编号", "roleName:LIKE:text:角色名称",
+        "label:EQ:select:角色类型:menu_role_label"})
 @ApiRestController("/{ver}/system/role")
 public class RoleRestController extends BaseRestController<SysRole, RoleModel, IRoleService>
         implements RoleApi {

@@ -56,6 +56,7 @@ import java.util.List;
  */
 @Tag(name = DictApi.TITLE)
 @Slf4j
+@org.opsli.common.annotation.SmartTable({"typeCode:EQ:text:字典编号", "typeName:LIKE:text:字典名称"})
 @ApiRestController("/{ver}/system/dict")
 public class DictRestController extends BaseRestController<SysDict, DictModel, IDictService>
         implements DictApi {

@@ -119,10 +119,10 @@ class RelationTemplateTest {
             parent.setTemplateId(id);
             var files = new ArrayList<>(List.of(new CodePreview.Source("web/InvoiceRestController.java", "@ApiRestController(")));
             ReactTemplate.register(parent, files);
-            assertThat(files.getFirst().content()).contains("SmartImport({\"buyer\"})", "buyer:LIKE:text:购方").doesNotContain("apiKey");
+            assertThat(files.getFirst().content()).contains("SmartTable(value = ", "ai = true", "SmartImport({\"buyer\"})", "buyer:LIKE:text:购方").doesNotContain("apiKey");
             var kv = com.jfinal.kit.Kv.create();
             ReactTemplate.bind(kv, parent);
-            assertThat(kv.getStr("reactResource")).contains("\"smartImport\":true", "\"aiFilter\":[\"buyer\"]");
+            assertThat(kv.getStr("reactResource")).contains("\"smartImport\":true", "\"smartTable\":[\"buyer\"]", "\"aiFilter\":true");
         }
     }
 }

@@ -47,6 +47,8 @@ import java.util.Optional;
  */
 @Tag(name = TestUserRestApi.TITLE)
 @Slf4j
+@org.opsli.common.annotation.SmartTable(value = {"name:LIKE:text:姓名", "money:RANGE:number:金额",
+        "age:EQ:integer:年龄", "birth:RANGE:date:生日"}, ai = true)
 @ApiRestController("/{ver}/gentest/user")
 public class TestUserRestController extends BaseRestController<TestUser, TestUserModel, ITestUserService>
         implements TestUserRestApi {

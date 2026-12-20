@@ -17,14 +17,14 @@ final class ReactTemplate {
         if (!TenantTemplate.REACT.contains(Objects.toString(data.getTemplateId(), ""))) return;
         Kv kv = Kv.create();
         resource(kv, data, false);
-        List<String> declarations = kv.getAs("aiDeclarations");
+        List<String> declarations = kv.getAs("tableDeclarations");
         List<String> imports = kv.getAs("importFields");
         if (declarations.isEmpty() && imports.isEmpty()) return;
         String suffix = "/" + data.getModel().getTableHumpName() + "RestController.java";
         for (int i = 0; i < files.size(); i++) {
             var file = files.get(i);
             if (!file.path().endsWith(suffix) || !file.content().contains("@ApiRestController(")) continue;
-            String annotation = declarations.isEmpty() ? "" : "@org.opsli.common.annotation.AiFilter({\"" + String.join("\", \"", declarations) + "\"})\n";
+            String annotation = declarations.isEmpty() ? "" : "@org.opsli.common.annotation.SmartTable(value = {\"" + String.join("\", \"", declarations) + "\"}, ai = true)\n";
             if (!imports.isEmpty()) {
                 annotation += "@org.opsli.common.annotation.SmartImport({\"" + String.join("\", \"", imports) + "\"})\n";
             }
@@ -32,7 +32,7 @@ final class ReactTemplate {
                     file.content().replace("@ApiRestController(", annotation + "@ApiRestController(")));
             return;
         }
-        throw new IllegalArgumentException("未找到可注册 AI 筛选的列表控制器，请检查内置模板");
+        throw new IllegalArgumentException("未找到可注册智能表格的列表控制器，请检查内置模板");
     }
 
     static void bind(Kv kv, GenBuilderModel data) {
@@ -139,9 +139,10 @@ final class ReactTemplate {
         if (!imports.isEmpty() && TenantTemplate.REACT.contains(Objects.toString(data.getTemplateId(), ""))) {
             resource.put("smartImport", true);
         }
-        kv.set("aiDeclarations", List.copyOf(declarations.values()));
+        kv.set("tableDeclarations", List.copyOf(declarations.values()));
         if (!declarations.isEmpty() && TenantTemplate.REACT.contains(Objects.toString(data.getTemplateId(), ""))) {
-            resource.put("aiFilter", List.copyOf(declarations.keySet()));
+            resource.put("smartTable", List.copyOf(declarations.keySet()));
+            resource.put("aiFilter", true);
         }
         return resource;
     }

@@ -5,6 +5,14 @@ import org.junit.jupiter.api.Test;
 import org.opsli.api.wrapper.system.dict.DictWrapper;
 import org.opsli.common.annotation.AiFilter;
 import org.opsli.common.annotation.ApiRestController;
+import org.opsli.common.annotation.SmartTable;
+import org.opsli.core.persistence.querybuilder.ListFilterFields;
+import org.opsli.modulars.gentest.carinfo.web.TestCarRestController;
+import org.opsli.modulars.gentest.user.web.TestUserRestController;
+import org.opsli.modulars.system.dict.web.DictRestController;
+import org.opsli.modulars.system.options.web.SysOptionsRestController;
+import org.opsli.modulars.system.role.web.RoleRestController;
+import org.opsli.modulars.test.web.TestRestController;
 import org.opsli.common.exception.ServiceException;
 import org.opsli.core.autoconfigure.properties.GlobalProperties;
 import org.opsli.core.utils.DictUtil;
@@ -188,5 +196,60 @@ class AiFilterTest {
         verify(models).filter(eq("查询甲"),eq(0),eq(false),any(FilterSchema.class));
         controller.parse(follow);
         verify(models).filter(eq("查询甲"),eq(0),eq(false),argThat(v -> v.input("查").contains("current")));
+    }
+
+    @SmartTable(value = "name:LIKE:text:名称", ai = true)
+    @ApiRestController("/{ver}/restricted")
+    static class RestrictedList {
+        @PreAuthorize("hasAuthority('test_select') and hasAuthority('test_extra')")
+        public void findPage() {}
+    }
+
+    private static HandlerMethod list(Object controller) throws Exception {
+        return new HandlerMethod(controller, controller.getClass().getMethod("findPage",
+                Integer.class, Integer.class, jakarta.servlet.http.HttpServletRequest.class));
+    }
+
+    @Test void legacyPathUsesActualListPermissionAndSystemTablesStayLocal() throws Exception {
+        var models = mock(TenantModels.class);
+        var handlers = mock(RequestMappingHandlerMapping.class);
+        var controller = new AiFilterController(models, new GlobalProperties(), () -> handlers);
+        when(handlers.getHandlerMethods()).thenReturn(Map.of(
+                RequestMappingInfo.paths("/restricted/findPage").build(),
+                new HandlerMethod(new RestrictedList(), RestrictedList.class.getMethod("findPage")),
+                RequestMappingInfo.paths("/test/findPage").build(), list(new TestRestController()),
+                RequestMappingInfo.paths("/system/role/findPage").build(), list(new RoleRestController())));
+        var context = SecurityContextHolder.getContext();
+        context.setAuthentication(new TestingAuthenticationToken("a","", "test_select", "system_role_select"));
+        assertThrows(AccessDeniedException.class, () -> controller.capabilities("restricted"));
+        assertThrows(AccessDeniedException.class, () -> controller.capabilities("test"));
+        assertThrows(AccessDeniedException.class, () -> controller.capabilities("system/role"));
+        assertThrows(AccessDeniedException.class, () -> controller.parse(Map.of(
+                "resource","system/role","text","查询","version",0,"remote",false)));
+        verifyNoInteractions(models);
+        context.setAuthentication(new TestingAuthenticationToken("a","", "gentest_test_select"));
+        controller.capabilities("test");
+        verify(models).filterStatus();
+    }
+
+    @AiFilter("buyer:LIKE:text:购方")
+    @SmartTable("issued:RANGE:date:日期")
+    static class LocalTable {}
+
+    @Test void smartTableHasAnIndependentAllowListAndLegacyFallback() {
+        for (var type : List.of(TestRestController.class, TestUserRestController.class, TestCarRestController.class)) {
+            var fields = ListFilterFields.declarations(type, false);
+            assertArrayEquals(fields, ListFilterFields.declarations(type, true));
+            assertFalse(new ListFilterFields(fields).fields().isEmpty());
+        }
+        for (var type : List.of(RoleRestController.class, DictRestController.class, SysOptionsRestController.class, LocalTable.class)) {
+            assertNull(ListFilterFields.declarations(type, true));
+            var fields = new ListFilterFields(ListFilterFields.declarations(type, false)).fields();
+            assertFalse(fields.isEmpty());
+            assertFalse(fields.containsKey("optionValue_EQ"));
+            assertFalse(fields.containsKey("buyer_LIKE"));
+        }
+        assertArrayEquals(ListFilterFields.declarations(ListController.class, true),
+                ListFilterFields.declarations(ListController.class, false));
     }
 }
