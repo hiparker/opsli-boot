@@ -1,4 +1,4 @@
-# OPSLI 快速开发平台 (v3.3.2)
+# OPSLI 快速开发平台 (v3.3.3)
 <div align="center">
  <img width="500" src="https://gitee.com/hiparker/opsli-ui/raw/master/repository-images/logo.png"/>
  <br/> <br/>
@@ -10,7 +10,7 @@
 
 > OPSLI 是一款低代码快速开发平台，零代码开发，致力于做更简洁的后台管理系统！
 
-> **OPSLI v3.3.2** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
+> **OPSLI v3.3.3** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
 
 ## 地址
 
@@ -23,7 +23,7 @@
 
 ## 技术选型
 
-### 前端（`opsli-ui` v3.3.2）
+### 前端（`opsli-ui` v3.3.3）
 
 - **React 18.3 + TypeScript 5.9 + Vite 8** 双前端工作台：
   - `opsli-arco`（Arco Design 2）
@@ -57,6 +57,14 @@
 默认运行单元测试和本地集成测试，使用内存数据库，无需连接业务库。仅在独立压测环境中执行 `./mvnw -pl opsli-modulars/opsli-modulars-system -am -Dtest=LimiterLoadIT -Dsurefire.failIfNoSpecifiedTests=false test`，该命令会向本机 8080 端口发出 1000 次请求
 
 MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注册一次。编辑数据时请回传查询得到的 `version`，若收到业务码 `10107`，请刷新数据并核对修改，避免直接重试。旧客户端不传 `version` 仍可更新，这类写入无法检测并发修改
+
+### v3.3.3 智能表格接入
+
+- 标准分页控制器通过 `@SmartTable({"name:LIKE:text:名称", "created:RANGE:date:日期"})` 声明可组合筛选和统计的字段，继续使用 `WebQueryBuilder` 和标准分页服务。前端资源配置 `smartTable: ['name', 'created']`，对应字段需有相同的查询方式
+- 需要自然语言筛选时，后端改用 `@SmartTable(value = {...}, ai = true)`，前端另设 `aiFilter: true`。服务端只接受实际 `findPage` 的单一 `hasAuthority('…_select')` 查看权限，保留演示模式和模型额度限制。组合、统计和下钻无需模型
+- 业务测试、示例用户和汽车信息支持上述三项能力。角色管理、数据字典、参数配置仅开放手动组合与统计，参数值不参与分组。用户管理的组织查询、树形菜单和日志等页面沿用原流程
+- Arco、Ant Design 内置生成模板根据列表可见且支持查询的字段生成单表或主表声明，子表不独立开放。生成后请检查敏感字段。旧版 `@AiFilter` 和前端字段数组可继续使用，新声明优先。未声明过的旧模块可增量合并主控制器和 `resource.ts`
+- 从 v3.3.2 升级无需执行 SQL，先部署全部后端，再更新两套 React。Vue 2 仍使用原查询方式
 
 ### v3.3.2 业务菜单与个人中心
 
