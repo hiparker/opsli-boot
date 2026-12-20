@@ -25,6 +25,7 @@ public final class ModelCredentials {
     private final ModelMasterKey keys;
     private final Set<String> destinations = new TreeSet<>();
     private final boolean restricted;
+    private final boolean allowPublic;
     private final SecureRandom random = new SecureRandom();
 
     ModelCredentials(String key, String allowed) {
@@ -37,6 +38,7 @@ public final class ModelCredentials {
                             @Value("${opsli.design.key-directory:}") String directory) {
         keys = new ModelMasterKey(key, directory);
         restricted = !allowed.isBlank();
+        allowPublic = !restricted;
         for (String url : allowed.split(",")) {
             String normalized = normalize(url.strip());
             if (normalized != null) destinations.add(normalized);
@@ -46,6 +48,7 @@ public final class ModelCredentials {
     private ModelCredentials(ModelCredentials deployment, String saved) {
         keys = deployment.keys;
         restricted = deployment.restricted;
+        allowPublic = false;
         for (String url : saved.lines().toList()) {
             if (url.equals(normalize(url)) && deployment.accepts(url)) destinations.add(url);
         }
@@ -106,7 +109,8 @@ public final class ModelCredentials {
                     uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null ||
                     uri.getPort() == 0 || uri.getPort() > 65535 || uri.getRawAuthority().endsWith(":")) return null;
             String path = uri.getRawPath().replaceFirst("/$", "");
-            if (!path.matches("(/[a-zA-Z0-9._~-]+)*") || !uri.normalize().equals(uri)) return null;
+            if (!path.matches("(/[a-zA-Z0-9._~-]+)*") || path.equals("/..") || path.startsWith("/../")
+                    || !uri.normalize().equals(uri)) return null;
             if (path.isEmpty()) path = "/v1";
             if (!path.endsWith("/chat/completions")) path += "/chat/completions";
             String target = "https://" + uri.getRawAuthority().toLowerCase(java.util.Locale.ROOT) + path;
@@ -116,17 +120,21 @@ public final class ModelCredentials {
         }
     }
 
-    boolean ready() { return !destinations.isEmpty() && keys.read() != null; }
+    boolean ready() { return (allowPublic || !destinations.isEmpty()) && keys.read() != null; }
+
+    private boolean permits(String normalized) {
+        return normalized != null && (allowPublic ? accepts(normalized) : destinations.contains(normalized));
+    }
 
     boolean allowed(String url) {
         String normalized = normalize(url);
-        return normalized != null && destinations.contains(normalized) && keys.read() != null;
+        return permits(normalized) && keys.read() != null;
     }
 
     String endpoint(String input) {
-        if (!ready()) throw invalid("请在 AI 全局设置中检查主密钥和允许地址");
+        if (!ready()) throw invalid("请在 AI 全局设置中检查主密钥和地址限制");
         String endpoint = normalize(input);
-        if (endpoint == null || !destinations.contains(endpoint)) throw invalid("请输入服务端允许的 HTTPS API 地址，不含凭据、查询参数或片段");
+        if (!permits(endpoint)) throw invalid("请输入服务端允许的 HTTPS API 地址，不含凭据、查询参数或片段");
         return endpoint;
     }
 

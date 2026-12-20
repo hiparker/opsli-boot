@@ -55,7 +55,7 @@ class TenantModelsTest {
                 prompt_tokens BIGINT,completion_tokens BIGINT,total_tokens BIGINT)
                 """);
         db.execute("CREATE TABLE gen_ai_provider(tenant_id VARCHAR PRIMARY KEY,endpoint VARCHAR,sealed_key VARCHAR)");
-        db.execute("CREATE TABLE gen_ai_global(id INT PRIMARY KEY,enabled BOOLEAN,allowed_endpoints TEXT,"
+        db.execute("CREATE TABLE gen_ai_global(id INT PRIMARY KEY,enabled BOOLEAN,allowed_endpoints TEXT,allowlist_enabled BOOLEAN,"
                 + "key_initialized BOOLEAN DEFAULT FALSE,version INT DEFAULT 0,updated_by VARCHAR)");
         db.update("INSERT INTO gen_ai_global(id) VALUES(1)");
         source.setTenantId("0");
@@ -679,6 +679,73 @@ class TenantModelsTest {
         });
     }
 
+    @Test void publicServiceNeedsOnlyOneAddressAndAllowlistCanBeReenabled() {
+        when(client.configured()).thenReturn(false);
+        var vault = new ModelCredentials(java.util.Base64.getEncoder().encodeToString(new byte[32]), "");
+        var service = new TenantModels(client, db, vault);
+        var global = service.globalSettings();
+        asAdmin(() -> {
+            assertFalse(global.view().enabled());
+            assertFalse(global.view().allowlistEnabled());
+            assertTrue(service.configuration().customReady());
+            global.save(Map.of("enabled", true, "allowlistEnabled", false, "version", 0));
+            service.saveCustom(custom(0, BASE, "fake-credential"));
+            assertTrue(service.capabilities().remoteModel());
+            String another = BASE + "/second/v1";
+            global.save(Map.of("enabled", true, "allowlistEnabled", true, "version", 1, "endpoints", List.of(another)));
+            assertFalse(service.configuration().permitted());
+            assertThrows(ServiceException.class, () -> service.test(1));
+            assertEquals(0, service.configuration().usedToday());
+            assertThrows(ServiceException.class, () -> global.save(Map.of("enabled", true, "allowlistEnabled", false, "version", 1)));
+            assertTrue(global.view().allowlistEnabled());
+            global.save(Map.of("enabled", true, "allowlistEnabled", false, "version", 2));
+            assertEquals(List.of(another + "/chat/completions"), global.view().endpoints());
+            assertTrue(service.configuration().permitted());
+            global.save(Map.of("enabled", true, "allowlistEnabled", true, "version", 3, "endpoints", List.of(BASE)));
+            assertTrue(service.configuration().permitted());
+            global.save(Map.of("enabled", true, "allowlistEnabled", true, "version", 4, "endpoints", List.of()));
+            assertFalse(service.configuration().customReady());
+            assertTrue(service.configuration().keyConfigured());
+        });
+    }
+
+    @Test void disablingPageAllowlistCannotOverrideDeploymentOrNetworkRules() {
+        var publicOnly = new ModelCredentials(java.util.Base64.getEncoder().encodeToString(new byte[32]), "");
+        for (String invalid : List.of("http://gateway.example.invalid", "https://localhost", "https://127.0.0.1",
+                "https://[::1]", "https://host.local", "https://host.internal", BASE+"?x=y", BASE+"#fragment",
+                "https://user@gateway.example.invalid", BASE+"/../other")) {
+            assertFalse(publicOnly.allowed(invalid), invalid);
+            assertThrows(ServiceException.class, () -> publicOnly.endpoint(invalid));
+        }
+        assertThrows(ServiceException.class, () -> publicOnly.checkDestination("https://127.0.0.1"));
+        asAdmin(() -> {
+            var global = models.globalSettings();
+            assertTrue(global.view().restricted());
+            global.save(Map.of("enabled", true, "allowlistEnabled", false, "version", 0));
+            assertThrows(ServiceException.class, () -> models.saveCustom(custom(0, BASE+"/other","fake-credential")));
+            models.saveCustom(custom(0, BASE, "fake-credential"));
+            assertTrue(models.configuration().permitted());
+        });
+    }
+
+    @Test void legacyPolicyPreservesEmptyAndExplicitListsAndRejectsMalformedSwitches() {
+        asAdmin(() -> {
+            var global = models.globalSettings();
+            db.update("UPDATE gen_ai_global SET allowed_endpoints=? WHERE id=1", BASE+"/v1/chat/completions");
+            assertTrue(global.view().allowlistEnabled());
+            assertFalse(global.read(false).credentials().allowed(BASE+"/second/v1"));
+            db.update("UPDATE gen_ai_global SET allowed_endpoints='' WHERE id=1");
+            assertTrue(global.view().allowlistEnabled());
+            assertFalse(models.configuration().customReady());
+            assertThrows(ServiceException.class, () -> global.save(Map.of("enabled",true,"version",0,"allowlistEnabled","false")));
+            assertThrows(ServiceException.class, () -> global.save(Map.of("enabled",true,"version",0,"allowlistEnabled",true)));
+            assertThrows(ServiceException.class, () -> global.save(Map.of("enabled",true,"version",0,"allowlistEnabled",false,"endpoints",List.of())));
+            global.save(Map.of("enabled",true,"version",0,"endpoints",List.of(BASE)));
+            assertTrue(global.view().allowlistEnabled());
+            assertTrue(models.configuration().customReady());
+        });
+    }
+
     @Test void initIsPrivateDurableAndNeverOverwritesOrSilentlyRekeys(@org.junit.jupiter.api.io.TempDir java.nio.file.Path temp) throws Exception {
         var directory = temp.toRealPath().resolve("keys");
         var vault = new ModelCredentials("", "", directory.toString());
@@ -765,6 +832,7 @@ class TenantModelsTest {
             assertFalse(data.get("enabled").asBoolean());
             assertEquals(2,data.get("version").asInt());
             assertTrue(data.get("endpoints").isArray());
+            assertTrue(data.get("allowlistEnabled").asBoolean());
             assertThrows(ServiceException.class, () -> controller.saveGlobalSettings(Map.of("enabled",true,
                     "version",1,"endpoints",List.of())));
             source.setSwitchTenantUserId("7");

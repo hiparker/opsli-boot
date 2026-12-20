@@ -26,15 +26,24 @@ public final class AiGlobalSettings {
         this.client = client;
     }
 
-    record Policy(boolean enabled, ModelCredentials credentials, boolean initialized, int version) {}
-    public record View(boolean enabled, List<String> endpoints, boolean restricted, String keyState, int version) {}
+    record Policy(boolean enabled, boolean allowlistEnabled, ModelCredentials credentials,
+                  List<String> endpoints, boolean initialized, int version) {}
+    public record View(boolean enabled, boolean allowlistEnabled, List<String> endpoints, boolean restricted,
+                       String keyState, int version) {}
 
     Policy read(boolean lock) {
-        return db.queryForObject("SELECT enabled,allowed_endpoints,key_initialized,version FROM gen_ai_global WHERE id=1"
+        return db.queryForObject("SELECT enabled,allowed_endpoints,key_initialized,version,allowlist_enabled FROM gen_ai_global WHERE id=1"
                         + (lock ? " FOR UPDATE" : ""), (r, i) -> {
             boolean enabled = r.getBoolean(1);
-            if (r.wasNull()) enabled = client.configured() || deployment.ready();
-            return new Policy(enabled, deployment.scoped(r.getString(2)), r.getBoolean(3), r.getInt(4));
+            // 仅初始化主密钥不能让原先未启用的 AI 服务自动开启。
+            if (r.wasNull()) enabled = client.configured() || (deployment.restricted() && deployment.ready());
+            String saved = r.getString(2);
+            boolean allowlistEnabled = r.getBoolean(5);
+            // 旧版显式保存的空名单也代表禁止所有自定义服务。
+            if (r.wasNull()) allowlistEnabled = saved != null;
+            var listed = deployment.scoped(allowlistEnabled && saved == null ? "" : saved);
+            return new Policy(enabled, allowlistEnabled, allowlistEnabled ? listed : deployment,
+                    listed.addresses(), r.getBoolean(3), r.getInt(4));
         });
     }
 
@@ -53,21 +62,33 @@ public final class AiGlobalSettings {
     public View view() {
         admin();
         var policy = read(false);
-        return new View(policy.enabled, policy.credentials.addresses(), deployment.restricted(),
+        return new View(policy.enabled, policy.allowlistEnabled, policy.endpoints, deployment.restricted(),
                 keyState(policy), policy.version);
     }
 
     public void save(Map<String, Object> input) {
         String actor = admin();
-        if (input.size() != 3 || !(input.get("enabled") instanceof Boolean enabled)
-                || !(input.get("endpoints") instanceof List<?> addresses)
+        // 旧客户端提交 endpoints 时沿用原先的强制匹配语义。
+        boolean legacy = !input.containsKey("allowlistEnabled");
+        if (!(input.get("enabled") instanceof Boolean enabled)
+                || !(input.getOrDefault("allowlistEnabled", true) instanceof Boolean allowlistEnabled)
                 || !(input.get("version") instanceof Integer version) || version < 0)
-            throw invalid("请提供开关状态、允许地址和配置版本");
-        String endpoints = deployment.validateEndpoints(addresses);
+            throw invalid("请提供有效的开关状态和配置版本");
+        String endpoints;
+        if (allowlistEnabled) {
+            if (input.size() != (legacy ? 3 : 4) || !(input.get("endpoints") instanceof List<?> addresses))
+                throw invalid("请提供允许地址列表");
+            endpoints = deployment.validateEndpoints(addresses);
+        } else {
+            if (input.size() != 3) throw invalid("关闭白名单时请勿修改地址列表");
+            endpoints = null;
+        }
         transaction.executeWithoutResult(tx -> {
             checkVersion(version);
-            db.update("UPDATE gen_ai_global SET enabled=?,allowed_endpoints=?,updated_by=?,version=version+1 WHERE id=1",
-                    enabled, endpoints, actor);
+            db.update("""
+                    UPDATE gen_ai_global SET enabled=?,allowlist_enabled=?,
+                    allowed_endpoints=COALESCE(?,allowed_endpoints),updated_by=?,version=version+1 WHERE id=1
+                    """, enabled, allowlistEnabled, endpoints, actor);
         });
     }
 
