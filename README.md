@@ -1,4 +1,4 @@
-# OPSLI 快速开发平台 (v3.3.6)
+# OPSLI 快速开发平台 (v3.3.7)
 <div align="center">
  <img width="500" src="https://gitee.com/hiparker/opsli-ui/raw/master/repository-images/logo.png"/>
  <br/> <br/>
@@ -10,7 +10,7 @@
 
 > OPSLI 是一款低代码快速开发平台，零代码开发，致力于做更简洁的后台管理系统！
 
-> **OPSLI v3.3.6** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
+> **OPSLI v3.3.7** 基于 **Spring Boot 4.2 + JDK 25** 与 **React 18（Arco Design 2 / Ant Design 6 双主题前端）** 构建，采用前后端分离架构，热插拔式业务模块与插件扩展性高，代码简洁，功能丰富，开箱即用，帮助 Java 项目解决 70% 的重复工作，让开发更关注业务逻辑，既能快速提高效率，节省研发成本，同时又不失灵活性！
 
 ## 地址
 
@@ -23,7 +23,7 @@
 
 ## 技术选型
 
-### 前端（`opsli-ui` v3.3.6）
+### 前端（`opsli-ui` v3.3.7）
 
 - **React 18.3 + TypeScript 5.9 + Vite 8** 双前端工作台：
   - `opsli-arco`（Arco Design 2）
@@ -58,6 +58,12 @@
 
 MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注册一次。编辑数据时请回传查询得到的 `version`，若收到业务码 `10107`，请刷新数据并核对修改，避免直接重试。旧客户端不传 `version` 仍可更新，这类写入无法检测并发修改
 
+### v3.3.7 AI 筛选权限与可用性提示
+
+已接入 AI 筛选的业务列表按实际查询权限开放。租户用户在演示模式下也能使用，仍受平台 AI 总开关和每日共享额度限制。模型管理仅对已授权的平台开发人员开放
+
+Arco Design 和 Ant Design 在弹窗内提示权限不足、模型未配置或停用、服务地址受限、加密密钥不可用和额度用尽等原因。重新检查不调用模型。由 3.3.6 升级无需新增 SQL，先更新全部后端实例，再更新前端
+
 ### v3.3.6 AI 服务地址白名单
 
 新环境默认关闭页面白名单，在「模型配置」填写一次 API 地址即可。已有名单保持生效，运维设置的地址限制始终有效。从 3.3.5 升级须先备份数据库，执行后端 `db-file/2.2-springboot3/generator/ai-allowlist.sql`，再依次更新全部后端和前端
@@ -77,7 +83,7 @@ MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注�
 ### v3.3.3 智能表格接入
 
 - 标准分页控制器通过 `@SmartTable({"name:LIKE:text:名称", "created:RANGE:date:日期"})` 声明可组合筛选和统计的字段，继续使用 `WebQueryBuilder` 和标准分页服务。前端资源配置 `smartTable: ['name', 'created']`，对应字段需有相同的查询方式
-- 需要自然语言筛选时，后端改用 `@SmartTable(value = {...}, ai = true)`，前端另设 `aiFilter: true`。服务端只接受实际 `findPage` 的单一 `hasAuthority('…_select')` 查看权限，保留演示模式和模型额度限制。组合、统计和下钻无需模型
+- 需要自然语言筛选时，后端改用 `@SmartTable(value = {...}, ai = true)`，前端另设 `aiFilter: true`。服务端只接受实际 `findPage` 的单一 `hasAuthority('…_select')` 查看权限。有此权限的租户用户在演示模式下也能使用 AI 筛选，仍受平台总开关和共享每日额度限制。模型管理仅对有权限的平台开发人员开放。组合、统计和下钻无需模型
 - 业务测试、示例用户和汽车信息支持上述三项能力。角色管理、数据字典、参数配置仅开放手动组合与统计，参数值不参与分组。用户管理的组织查询、树形菜单和日志等页面沿用原流程
 - Arco、Ant Design 内置生成模板根据列表可见且支持查询的字段生成单表或主表声明，子表不独立开放。生成后请检查敏感字段。旧版 `@AiFilter` 和前端字段数组可继续使用，新声明优先。未声明过的旧模块可增量合并主控制器和 `resource.ts`
 - 从 v3.3.2 升级无需执行 SQL，先部署全部后端，再更新两套 React。Vue 2 仍使用原查询方式
@@ -129,7 +135,7 @@ MyBatis-Plus 负责创建会话工厂，PageHelper 通过 `PageInterceptor` 注�
 
 用户主动描述需求 → 服务端校验查询权限和可筛选字段 → 模型转换一次 → 服务端复核条件 → 用户编辑确认 → 原列表 `findPage`
 
-- `GET /api/v1/ai/filter/capabilities?resource=biz/invoice` 只返回 `enabled`、`remote`、`version`。客户端须按实际资源路径调用
+- `GET /api/v1/ai/filter/capabilities?resource=biz/invoice` 返回 `enabled`、`remote`、`version`，不可用时由 `reason` 说明原因，不返回模型名称、地址或密钥。按实际资源路径检查，不调用模型、不占用额度，提交转换时再次校验权限和额度
 - `POST /api/v1/ai/filter/parse` 首次查询传 `resource`、`text`（1 至 300 字）、`remote` 和 `version`。后两项来自刚获取的能力信息，服务变更后重新确认。转换只返回普通查询参数，例如 `{"buyerName_LIKE":"星河办公","issued_BEGIN":"2026-12-01","issued_END":"2026-12-31"}`。此接口不执行列表查询，也不接受 SQL 和客户端自定义字段
 - 使用平台启用的模型、并发限制及每日总额度，调用记录标为 `FILTER`，不记录提问、结果或列表数据。首次查询时模型仅接收查询描述、筛选字段元数据、日期和转换规则。日期按北京时间解释，字典名称在服务端按当前身份解析。业务角色不因此获得模型管理或生成器权限
 - 基于 v3.2.2 无需额外 SQL。内置 React 模板在单表和主表的控制器上生成 `@org.opsli.common.annotation.AiFilter`，只开放支持的列表查询字段。子表仍通过主表详情访问。整组拒绝未知参数、错误类型、非法日期、逆序范围和无法对应的字典项
