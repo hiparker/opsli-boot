@@ -54,7 +54,8 @@ public class TenantModels {
 
     public record Setting(String model, boolean enabled, int timeoutSeconds, int dailyLimit, int version) {}
     public record Configuration(Setting setting, List<String> models, boolean configured, long usedToday,
-                                boolean customReady, String endpoint, boolean keyConfigured, boolean permitted, boolean globalEnabled) {}
+                                boolean customReady, String endpoint, boolean keyConfigured, boolean permitted, boolean globalEnabled,
+                                boolean keyNeedsUpdate, boolean keyless) {}
     public record Capabilities(boolean localModel, boolean remoteModel, String host, String model, int version,
                                boolean relations, boolean saveRelations) {}
     private record Provider(String endpoint, String sealed) {
@@ -95,9 +96,18 @@ public class TenantModels {
             var credentials = policy.credentials();
             Setting setting = read(tenant, false);
             Provider provider = provider(tenant);
+            boolean permitted = provider != null && credentials.allowed(provider.endpoint);
+            boolean keyNeedsUpdate = false, keyless = false;
+            if (permitted) {
+                try {
+                    keyless = credentials.open(tenant, provider.endpoint, provider.sealed).isEmpty();
+                } catch (ServiceException unreadable) {
+                    keyNeedsUpdate = true;
+                }
+            }
             return new Configuration(setting, client.models(), client.configured(), used(tenant, LocalDate.now(ZONE)),
                     credentials.ready(), provider == null ? "" : provider.endpoint, provider != null,
-                    provider != null && credentials.allowed(provider.endpoint), policy.enabled());
+                    permitted, policy.enabled(), keyNeedsUpdate, keyless);
         });
     }
 
@@ -232,7 +242,8 @@ public class TenantModels {
                 db.update("DELETE FROM gen_ai_provider WHERE tenant_id=?", actor.tenant);
             } else if (endpoint == null) {
                 if (previous != null) throw invalid("请先移除自定义服务");
-            } else if (secret.isEmpty()) {
+            } else if (secret.isEmpty() && !(ModelCredentials.localHttp(endpoint)
+                    && (previous == null || !endpoint.equals(previous.endpoint)))) {
                 if (previous == null || !endpoint.equals(previous.endpoint))
                     throw invalid("首次配置或更换服务地址时须输入 API Key");
                 if (next.enabled) credentials.open(actor.tenant, endpoint, previous.sealed);
@@ -301,6 +312,31 @@ public class TenantModels {
 
     private Invocation invoke(String description, Destination expected, Integer version,
                               TableDraft base, boolean relations, ModelConversion schema) {
+        return invoke(description, expected, version, base, relations, schema, UUID.randomUUID().toString());
+    }
+
+    public Map<String, ?> analyze(String text, int version, boolean remote, AnalysisSchema schema, String requestId) {
+        return question(text, version, remote, schema, requestId);
+    }
+
+    public Map<String, ?> ask(String text, int version, boolean remote, AssistantSchema schema, String requestId) {
+        return question(schema.input(text), version, remote, schema, requestId);
+    }
+
+    private Map<String, ?> question(String text, int version, boolean remote, ModelConversion schema, String requestId) {
+        // 同一租户、操作者和提问在调用模型前以调用记录主键去重。
+        var scope = TenantDictionary.scope();
+        String key = TableDraft.JSON.writeValueAsString(List.of("analysis", scope.tenant(), scope.user(), requestId));
+        var id = UUID.nameUUIDFromBytes(key.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        try {
+            return invoke(text, remote ? Destination.REMOTE : Destination.LOCAL, version, null, false, schema, id).reply.filters();
+        } catch (DuplicateKeyException duplicate) {
+            throw invalid("该提问已提交，请勿重复发送");
+        }
+    }
+
+    private Invocation invoke(String description, Destination expected, Integer version,
+                              TableDraft base, boolean relations, ModelConversion schema, String id) {
         boolean test = expected == Destination.CONNECTION_TEST;
         var actor = schema == null ? Actor.current()
                 : new Actor(TenantUtil.SUPER_ADMIN_TENANT_ID, TenantDictionary.scope().user());
@@ -309,7 +345,6 @@ public class TenantModels {
         if (!client.configured() && !initial.credentials().ready()) throw invalid("模型服务未配置");
         if (!slots.tryAcquire()) throw invalid("模型繁忙，请稍后重试");
         try {
-            String id = UUID.randomUUID().toString();
             // 在锁外初始化，避免并发插入相同主键后锁升级。网络调用不持有数据库连接。
             if (db.queryForObject("SELECT COUNT(*) FROM gen_ai_setting WHERE tenant_id=?", Integer.class, actor.tenant) == 0) {
                 if (version != null && version != 0)
@@ -415,7 +450,7 @@ public class TenantModels {
         if (page < 1 || page > 100000) throw invalid("无效的页码");
         String where = PERIOD;
         if (!purpose.isEmpty()) {
-            if (!List.of("TEST", "DESIGN", "FILTER", "IMPORT").contains(purpose)) throw invalid("无效的调用用途");
+            if (!List.of("TEST", "DESIGN", "FILTER", "IMPORT", "ANALYSIS", "ASSISTANT").contains(purpose)) throw invalid("无效的调用用途");
             where += "AND purpose=? ";
             args.add(purpose);
         }

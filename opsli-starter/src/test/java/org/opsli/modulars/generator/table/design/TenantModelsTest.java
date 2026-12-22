@@ -614,8 +614,8 @@ class TenantModelsTest {
         assertEquals("NO_DIRECTORY", missing.keyState(false));
         assertEquals("RESTORE", new ModelCredentials("invalid", "",path.toString()).keyState(false));
         var file = new ModelCredentials("", "", path.toString());
-        assertThrows(ServiceException.class, () -> file.validateEndpoints(List.of("https://localhost")));
-        assertThrows(ServiceException.class, () -> file.validateEndpoints(List.of("https://foo.local")));
+        assertFalse(file.allowed("https://localhost"));
+        assertFalse(file.allowed("https://foo.local"));
         assertThrows(ServiceException.class, () -> file.validateEndpoints(List.of(BASE + "/v1?key=x")));
         assertThrows(ServiceException.class, () -> file.validateEndpoints(List.of("https://user@gateway.example.invalid")));
         assertThrows(ServiceException.class, () -> file.validateEndpoints(java.util.Collections.nCopies(33,BASE)));
@@ -663,6 +663,8 @@ class TenantModelsTest {
             assertEquals("平台已关闭 AI 服务", models.filterAvailability().reason());
             assertThrows(ServiceException.class, () -> models.generate("测试"));
             assertThrows(ServiceException.class, () -> models.test(1));
+            assertThrows(ServiceException.class, () -> models.analyze("按客户汇总",1,false,
+                    new AnalysisSchema(AiFilterTest.BusinessList.class),"a".repeat(32)));
             assertThrows(ServiceException.class, () -> models.generateRemote("测试",1));
             var headers = new HeaderMapping(List.of("姓名"),List.of(""),List.of(
                     new org.opsli.core.base.controller.SmartExcel.Column("name","名称",true,"文本")));
@@ -738,15 +740,87 @@ class TenantModelsTest {
         });
     }
 
+    @Test void privateHttpsFollowsTheSameAllowlistAsPublicHttps() {
+        String master = java.util.Base64.getEncoder().encodeToString(new byte[32]);
+        var defaults = new ModelCredentials(master, "");
+        String lan = "https://10.0.0.1";
+        assertTrue(defaults.permitsEndpoint(lan));
+        assertDoesNotThrow(() -> defaults.checkDestination(lan));
+        assertDoesNotThrow(() -> defaults.checkDestination("https://[fd00::1]"));
+        assertThrows(ServiceException.class, () -> defaults.checkDestination("https://169.254.169.254"));
+        var approved = defaults.scoped(defaults.validateEndpoints(List.of(lan, "https://gateway.internal",
+                "https://[fd00::1]", "https://169.254.169.254", "https://0.0.0.0")));
+        assertDoesNotThrow(() -> approved.checkDestination(lan));
+        assertDoesNotThrow(() -> approved.checkDestination("https://[fd00::1]"));
+        assertTrue(approved.allowed("https://gateway.internal/v1/chat/completions"));
+        for (var blocked : List.of(lan+"/other",lan+":8080","https://169.254.169.254","https://0.0.0.0"))
+            assertThrows(ServiceException.class, () -> approved.checkDestination(blocked));
+        for (var url : List.of("http://example.invalid", "http://10.0.0.1", "http://localhost.example.invalid",
+                "http://localhost@other.invalid", "http://127.0.0.1?secret=x", "http://[::]"))
+            assertThrows(ServiceException.class, () -> defaults.validateEndpoints(List.of(url)));
+        var restricted = new ModelCredentials(master, BASE);
+        assertThrows(ServiceException.class, () -> restricted.validateEndpoints(List.of(lan)));
+        assertThrows(ServiceException.class, () -> restricted.validateEndpoints(List.of("http://localhost")));
+        assertFalse(restricted.scoped(approved.addresses().getFirst()).allowed(lan));
+    }
+
+    @Test void customLoopbackUsesNoBearerWhenKeylessAndStopsOnRevocation() throws Exception {
+        var requests = new CopyOnWriteArrayList<Boolean>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/chat/completions", exchange -> {
+            requests.add(exchange.getRequestHeaders().containsKey("Authorization"));
+            exchange.getRequestBody().readAllBytes();
+            var body = TableDraft.JSON.writeValueAsBytes(Map.of("choices", List.of(Map.of("message",
+                    Map.of("content", """
+                            {"metric":"sum.paid","group":"buyer","chart":"bar"}
+                            """)))));
+            exchange.sendResponseHeaders(200, body.length);
+            try (var out = exchange.getResponseBody()) { out.write(body); }
+        });
+        server.start();
+        try {
+            String url = "http://localhost:" + server.getAddress().getPort();
+            var vault = new ModelCredentials(java.util.Base64.getEncoder().encodeToString(new byte[32]), "");
+            var service = new TenantModels(new LocalDesignModel("","","",""), db, vault);
+            var global = service.globalSettings();
+            asAdmin(() -> {
+                assertTrue(vault.allowed(url));
+                global.save(Map.of("enabled",true,"version",0,"allowlistEnabled",false));
+                assertThrows(ServiceException.class, () -> service.saveCustom(custom(0, BASE, "")));
+                service.saveCustom(custom(0, url, ""));
+                assertTrue(service.configuration().keyless());
+                assertTrue(service.configuration().endpoint().startsWith("http://127.0.0.1:"));
+                var schema = new AnalysisSchema(AiFilterTest.BusinessList.class);
+                assertEquals("sum.paid", service.analyze("汇总实付",1,true,schema,"d".repeat(32)).get("metric"));
+                service.saveCustom(custom(1, url, "fake-credential"));
+                assertFalse(service.configuration().keyless());
+                service.analyze("汇总实付",2,true,schema,"e".repeat(32));
+                assertEquals(List.of(false,true), requests);
+                db.update("UPDATE gen_ai_provider SET sealed_key='invalid'");
+                assertTrue(service.configuration().keyNeedsUpdate());
+                service.saveCustom(custom(2, url, "replacement"));
+                assertFalse(service.configuration().keyNeedsUpdate());
+                global.save(Map.of("enabled",true,"version",1,"allowlistEnabled",true,"endpoints",List.of(BASE)));
+                assertThrows(ServiceException.class, () -> service.test(3));
+                global.save(Map.of("enabled",true,"version",2,"allowlistEnabled",false));
+                assertTrue(service.configuration().permitted());
+                assertEquals(2,service.configuration().usedToday());
+                assertEquals(2,requests.size());
+            });
+        } finally { server.stop(0); }
+    }
+
     @Test void disablingPageAllowlistCannotOverrideDeploymentOrNetworkRules() {
-        var publicOnly = new ModelCredentials(java.util.Base64.getEncoder().encodeToString(new byte[32]), "");
-        for (String invalid : List.of("http://gateway.example.invalid", "https://localhost", "https://127.0.0.1",
-                "https://[::1]", "https://host.local", "https://host.internal", BASE+"?x=y", BASE+"#fragment",
+        var unlisted = new ModelCredentials(java.util.Base64.getEncoder().encodeToString(new byte[32]), "");
+        for (String valid : List.of("https://localhost", "https://127.0.0.1", "https://[::1]",
+                "https://host.local", "https://host.internal", "http://[::1]"))
+            assertTrue(unlisted.allowed(valid), valid);
+        for (String invalid : List.of("http://gateway.example.invalid", BASE+"?x=y", BASE+"#fragment",
                 "https://user@gateway.example.invalid", BASE+"/../other")) {
-            assertFalse(publicOnly.allowed(invalid), invalid);
-            assertThrows(ServiceException.class, () -> publicOnly.endpoint(invalid));
+            assertFalse(unlisted.allowed(invalid), invalid);
+            assertThrows(ServiceException.class, () -> unlisted.endpoint(invalid));
         }
-        assertThrows(ServiceException.class, () -> publicOnly.checkDestination("https://127.0.0.1"));
+        assertDoesNotThrow(() -> unlisted.checkDestination("https://127.0.0.1"));
         asAdmin(() -> {
             var global = models.globalSettings();
             assertTrue(global.view().restricted());
@@ -787,8 +861,7 @@ class TenantModelsTest {
             global.initializeKey(0);
             assertEquals("READY", global.view().keyState());
             assertThrows(ServiceException.class, () -> global.initializeKey(1));
-            assertThrows(ServiceException.class, () -> global.save(Map.of("enabled",true,"version",1,
-                    "endpoints",List.of("https://127.0.0.1"))));
+            assertTrue(global.read(false).credentials().allowed("https://127.0.0.1"));
             global.save(Map.of("enabled",true,"version",1,"endpoints",List.of(BASE)));
             assertTrue(service.configuration().customReady());
             service.saveCustom(custom(0, BASE, "fake-credential"));
@@ -871,5 +944,81 @@ class TenantModelsTest {
             UserUtil.SUPER_ADMIN = previous;
             SecurityContextHolder.clearContext();
         }
+    }
+    @Test void analysisChargesOncePerQuestionAndNeverRetriesBadPlans() throws Exception {
+        var received = new CopyOnWriteArrayList<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/chat/completions", exchange -> {
+            received.add(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            String answer = received.size() == 1 ? """
+                    {"metric":"sum.paid","group":"buyer","chart":"bar"}
+                    """ : "{\"sql\":\"x\"}";
+            var body = TableDraft.JSON.writeValueAsBytes(Map.of("choices", List.of(Map.of("message", Map.of("content",answer)))));
+            exchange.sendResponseHeaders(200,body.length);
+            try (var out = exchange.getResponseBody()) { out.write(body); }
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1/chat/completions";
+            var service = new TenantModels(new LocalDesignModel(url,"mock","",""),db,credentials);
+            service.save(new Setting("mock",true,5,2,0));
+            source.setTenantId("42");
+            var schema = new AnalysisSchema(AiFilterTest.BusinessList.class);
+            String question = "按客户汇总实付";
+            String id = "a".repeat(32);
+            assertEquals("sum.paid",service.analyze(question,1,false,schema,id).get("metric"));
+            assertThrows(ServiceException.class, () -> service.analyze(question,1,false,schema,id));
+            assertEquals(1,received.size());
+            var messages = TableDraft.JSON.readTree(received.getFirst()).get("messages");
+            assertEquals(2,messages.size());
+            assertEquals(question,messages.get(1).get("content").asString());
+            assertFalse(received.getFirst().contains("受限平均值"));
+            assertThrows(ServiceException.class, () -> service.analyze(question,1,false,schema,"b".repeat(32)));
+            assertThrows(ServiceException.class, () -> service.analyze(question,1,false,schema,"c".repeat(32)));
+            assertEquals(2,received.size());
+            assertEquals(2,db.queryForObject("select count(*) from gen_ai_call where purpose='ANALYSIS' and user_id='71' and tenant_id='0'",Integer.class));
+            source.setTenantId("0");
+            assertEquals(2,service.history(1,1,"ANALYSIS","").rows().size());
+        } finally { server.stop(0); }
+    }
+
+    @Test void assistantUsesOneRequestForIntentAndPlanAndReplaysDoNotCharge() throws Exception {
+        var received = new CopyOnWriteArrayList<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/chat/completions", exchange -> {
+            received.add(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            String answer = received.size() == 1 ? """
+                    {"intent":"analyze","metric":"sum.paid","group":"buyer","column":"issued","columnGrain":"month","chart":"pivot","extraMetrics":["count"]}
+                    """ : "{\"intent\":\"delete\"}";
+            var body = TableDraft.JSON.writeValueAsBytes(Map.of("choices", List.of(Map.of("message", Map.of("content",answer)))));
+            exchange.sendResponseHeaders(200,body.length);
+            try (var out = exchange.getResponseBody()) { out.write(body); }
+        });
+        server.start();
+        try {
+            var service = new TenantModels(new LocalDesignModel("http://127.0.0.1:" + server.getAddress().getPort()
+                    + "/v1/chat/completions","mock","",""),db,credentials);
+            service.save(new Setting("mock",true,5,2,0));
+            source.setTenantId("42");
+            var schema = new AssistantSchema(AiFilterTest.BusinessList.class, Map.of("plan",
+                    Map.of("group","buyer","metric","sum.paid","chart","bar"), "keys",List.of("buyer_LIKE"), "editable",List.of("buyer_LIKE")));
+            String id = "a".repeat(32);
+            assertEquals("analyze",service.ask("按客户和月份看实付与笔数",1,false,schema,id).get("intent"));
+            assertThrows(ServiceException.class, () -> service.ask("按客户和月份看实付与笔数",1,false,schema,id));
+            assertEquals(1,received.size());
+            var messages = TableDraft.JSON.readTree(received.getFirst()).get("messages");
+            assertEquals(2,messages.size());
+            var data = TableDraft.JSON.readTree(messages.get(1).get("content").asString());
+            assertEquals(4,data.size());
+            assertEquals("buyer_LIKE",data.at("/editable/0").asString());
+            assertEquals("sum.paid",data.at("/previous/metric").asString());
+            assertEquals("buyer_LIKE",data.at("/keys/0").asString());
+            assertEquals("按客户和月份看实付与笔数",data.get("question").asString());
+            assertThrows(ServiceException.class, () -> service.ask("非法结果",1,false,schema,"b".repeat(32)));
+            assertThrows(ServiceException.class, () -> service.ask("限额",1,false,schema,"c".repeat(32)));
+            assertEquals(2,received.size());
+            source.setTenantId("0");
+            assertEquals(2,service.history(1,1,"ASSISTANT","").rows().size());
+        } finally { server.stop(0); }
     }
 }

@@ -26,6 +26,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -253,5 +254,178 @@ class AiFilterTest {
         }
         assertArrayEquals(ListFilterFields.declarations(ListController.class, true),
                 ListFilterFields.declarations(ListController.class, false));
+    }
+    @SmartTable(value={"buyer:LIKE:text:客户","paid:RANGE:number:实付","issued:RANGE:date:开票日期"},ai=true,
+            meanings={@SmartTable.Meaning(metric="sum.paid",aliases="到账金额",description="已到账实付之和"),
+                    @SmartTable.Meaning(metric="avg.paid",aliases="内部均价")},
+            metrics={"paid:sum:实付合计","paid:avg:受限平均值:audit"})
+    @ApiRestController("/{ver}/biz/orders")
+    static class BusinessList {
+        @PreAuthorize("hasAuthority('orders_select')")
+        public void findPage() {}
+    }
+
+    @Test void analysisChecksMenuAndRejectsExtraContextBeforeCharging() throws Exception {
+        var service = mock(TenantModels.class);
+        var handlers = mock(RequestMappingHandlerMapping.class);
+        when(handlers.getHandlerMethods()).thenReturn(Map.of(RequestMappingInfo.paths("/findPage").build(),
+                new HandlerMethod(new BusinessList(), BusinessList.class.getMethod("findPage"))));
+        var controller = new AiFilterController(service, () -> handlers);
+        var input = new java.util.HashMap<String,Object>(Map.of("text","按客户分析","resource","biz/orders",
+                "remote",false,"version",0,"nonce","a".repeat(32)));
+        SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken("u","","other_select"));
+        assertThrows(AccessDeniedException.class, () -> controller.analysis(input));
+        SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken("u","","orders_select"));
+        input.put("current", Map.of("tenantId","b"));
+        assertThrows(ServiceException.class, () -> controller.analysis(input));
+        input.remove("current");
+        verifyNoInteractions(service);
+        controller.analysis(input);
+        verify(service).analyze(eq("按客户分析"),eq(0),eq(false),any(AnalysisSchema.class),eq("a".repeat(32)));
+        assertThrows(ServiceException.class, () -> new AnalysisSchema(LocalTable.class));
+    }
+
+    @Test void analysisAllowsOnlyDeclaredPlansAndHonorsMetricPermissions() {
+        var schema = new AnalysisSchema(BusinessList.class);
+        assertFalse(schema.guide().contains("受限平均值"));
+        assertFalse(schema.guide().contains("内部均价"));
+        assertTrue(schema.guide().contains("到账金额"));
+        assertTrue(schema.guide().contains("已到账实付之和"));
+        assertFalse(schema.guide().contains("audit"));
+        var valid = Map.<String,Object>of("metric","sum.paid","group","buyer","chart","bar",
+                "window","issued:month:2026-12:previous:decrease","filters",Map.of("paid_BEGIN","10"));
+        assertEquals(valid, schema.parse(TableDraft.JSON.valueToTree(valid)));
+        for (var bad : List.of(Map.of("metric","avg.paid"), Map.of("group","tenantId"),Map.of("sql","x"),
+                Map.of("filters",Map.of("tenantId_EQ","b")),Map.of("filters",Map.of("issued_BEGIN","2026-12-01")),
+                Map.of("chart","line"), Map.of("window","buyer:month:2026-12:previous:decrease"),
+                Map.of("window","issued:month:2026-13:previous:decrease"), Map.of("grain","week"))) {
+            var plan = new java.util.HashMap<>(valid);
+            plan.putAll(bad);
+            assertThrows(ServiceException.class, () -> schema.parse(TableDraft.JSON.valueToTree(plan)));
+        }
+        SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken("u","","audit"));
+        var permitted = new AnalysisSchema(BusinessList.class);
+        assertTrue(permitted.guide().contains("受限平均值"));
+        var trend = Map.of("group","issued","metric","avg.paid","grain","month","chart","line");
+        assertEquals(trend, permitted.parse(TableDraft.JSON.valueToTree(trend)));
+    }
+
+    @Test void pivotPlansRecheckBothAxesAndEveryMetricIncludingFollowUps() {
+        var schema = new AssistantSchema(BusinessList.class, PREVIOUS);
+        var pivot = Map.<String,Object>of("chart","pivot","group","buyer","column","issued","columnGrain","month",
+                "metric","count","extraMetrics",List.of("sum.paid"));
+        var answer = new java.util.HashMap<>(pivot);
+        answer.put("intent","analyze");
+        assertEquals(pivot, schema.parse(TableDraft.JSON.valueToTree(answer)).get("plan"));
+        var next = new AssistantSchema(BusinessList.class,Map.of("plan",pivot,"keys",List.of()));
+        assertFalse(next.guide().contains("内部均价"));
+        for (var bad : List.of(Map.of("column","tenantId"), Map.of("column","buyer"), Map.of("column","paid"),
+                Map.of("columnGrain","week"), Map.of("chart","bar"), Map.of("extraMetrics","sum.paid"),
+                Map.of("extraMetrics",List.of("avg.paid")), Map.of("extraMetrics",List.of("count")),
+                Map.of("extraMetrics",List.of("sum.paid","sum.paid")), Map.of("extraMetrics",List.of("sum.paid;select 1")),
+                Map.of("window","issued:month:2026-12:previous:rise"))) {
+            var plan = new java.util.HashMap<>(pivot);
+            plan.putAll(bad);
+            assertThrows(ServiceException.class, () -> new AssistantSchema(BusinessList.class, Map.of("plan",plan,"keys",List.of())));
+            plan.put("intent","analyze");
+            assertThrows(ServiceException.class, () -> schema.parse(TableDraft.JSON.valueToTree(plan)));
+        }
+    }
+
+    private static final Map<String,Object> PREVIOUS = Map.of("plan",
+            Map.of("group","buyer","metric","sum.paid","chart","bar"), "keys",List.of("buyer_LIKE"));
+
+    @Test void unifiedAssistantRechecksContextAndNeverAcceptsRowsOrUnauthorizedMetrics() throws Exception {
+        var service = mock(TenantModels.class);
+        var handlers = mock(RequestMappingHandlerMapping.class);
+        when(handlers.getHandlerMethods()).thenReturn(Map.of(RequestMappingInfo.paths("/findPage").build(),
+                new HandlerMethod(new BusinessList(), BusinessList.class.getMethod("findPage"))));
+        var controller = new AiFilterController(service, () -> handlers);
+        var input = new java.util.HashMap<String,Object>(Map.of("text","改按月份","resource","biz/orders",
+                "remote",false,"version",0,"nonce","a".repeat(32),"context",PREVIOUS));
+        SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken("u","","other_select"));
+        assertThrows(AccessDeniedException.class, () -> controller.ask(input));
+        SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken("u","","orders_select"));
+        for (var invalid : List.of(
+                Map.of("plan",PREVIOUS.get("plan"),"keys",List.of("buyer_LIKE"),"editable",List.of("tenantId_EQ")),
+                Map.of("plan",PREVIOUS.get("plan"),"keys",List.of("buyer_LIKE"),"editable",List.of("paid_BEGIN")),
+                Map.of("plan",PREVIOUS.get("plan"),"keys",List.of("buyer_LIKE"),"editable",Map.of("buyer_LIKE","旧值")),
+                Map.of("plan",PREVIOUS.get("plan"),"keys",List.of(),"editable",List.of(),"history",List.of("隐私")),
+                Map.of("rows",List.of("敏感值")), Map.of("plan",PREVIOUS.get("plan"),"keys",List.of("tenantId_EQ")),
+                Map.of("plan",Map.of("group","buyer","metric","avg.paid","chart","bar"),"keys",List.of()),
+                Map.of("plan",Map.of("group","buyer","metric","count","chart","bar","filters", Map.of("buyer_LIKE","甲")),"keys",List.of()))) {
+            input.put("context",invalid);
+            assertThrows(ServiceException.class, () -> controller.ask(input));
+        }
+        verifyNoInteractions(service);
+        input.put("context",PREVIOUS);
+        controller.ask(input);
+        verify(service).ask(eq("改按月份"),eq(0),eq(false),any(AssistantSchema.class),eq("a".repeat(32)));
+        assertThrows(ServiceException.class, () -> new AssistantSchema(LocalTable.class,PREVIOUS));
+    }
+
+    @SmartTable(value="paid:RANGE:number:实付",ai=true,metrics="paid:sum:实付",
+            meanings=@SmartTable.Meaning(metric="sum.paid",field="tenantId",include="a",description="非法范围"))
+    static class UnknownScope {}
+
+    @SmartTable(value="paid:RANGE:number:实付",ai=true,metrics="paid:sum:实付",
+            meanings=@SmartTable.Meaning(metric="sum.paid",field="paid",include="1",description="非等值字段"))
+    static class UnsupportedScope {}
+
+    @Test void invalidMetricScopesCannotSilentlyBroadenTheQuery() {
+        for (var type : List.of(UnknownScope.class, UnsupportedScope.class))
+            assertThrows(ServiceException.class, () -> new AnalysisSchema(type));
+    }
+
+    @Test void onlyStructuredIntentAndSafeClarificationReachTheBrowser() {
+        var schema = new AssistantSchema(BusinessList.class,PREVIOUS);
+        assertFalse(schema.guide().contains("受限平均值"));
+        assertFalse(schema.guide().contains("内部均价"));
+        assertTrue(schema.guide().contains("到账金额"));
+        assertTrue(schema.guide().contains("已到账实付之和"));
+        var trend = Map.of("group","issued","grain","month","metric","sum.paid","chart","line");
+        var response = new java.util.HashMap<>(trend);
+        response.put("intent","analyze");
+        assertEquals(trend, schema.parse(TableDraft.JSON.valueToTree(response)).get("plan"));
+        for (var valid : List.of(Map.of("intent","filter","filters",Map.of("buyer_LIKE","甲")),
+                Map.of("intent","overview"),Map.of("intent","detail","index",2),Map.of("intent","clarify","reason","date")))
+            assertEquals(valid,schema.parse(TableDraft.JSON.valueToTree(valid)));
+        for (var invalid : List.of(Map.of("intent","delete"),Map.of("intent","overview","sql","x"),
+                Map.of("intent","filter","filters",Map.of("tenantId_EQ","1")),Map.of("intent","filter","filters",Map.of()),
+                Map.of("intent","detail","index",7),Map.of("intent","clarify","reason","任意文本"),
+                Map.of("intent","analyze","metric","avg.paid","group","buyer","chart","bar")))
+            assertThrows(ServiceException.class, () -> schema.parse(TableDraft.JSON.valueToTree(invalid)));
+    }
+
+    @Test void followUpsOnlyChangeAuthorizedConversationFields() {
+        var schema = new AssistantSchema(BusinessList.class, Map.of("plan", PREVIOUS.get("plan"),
+                "keys", List.of("issued_END","buyer_LIKE","paid_BEGIN"), "editable", List.of("buyer_LIKE","paid_BEGIN")));
+        var prompt = TableDraft.JSON.readTree(schema.input("也包含乙"));
+        assertEquals(Set.of("keys","question","previous","editable"), prompt.propertyNames());
+        assertEquals("paid_BEGIN", prompt.at("/editable/1").asString());
+        var patch = Map.of("intent","filter","filters",Map.of("buyer_LIKE","乙"),
+                "append",List.of("buyer_LIKE"),"remove",List.of("paid_BEGIN"));
+        assertEquals(patch, schema.parse(TableDraft.JSON.valueToTree(patch)));
+        var remove = Map.of("intent","filter","remove",List.of("buyer_LIKE"));
+        assertEquals(remove, schema.parse(TableDraft.JSON.valueToTree(remove)));
+        var change = Map.of("intent","analyze","metric","count","group","buyer","chart","bar",
+                "remove",List.of("paid_BEGIN"),"filters",Map.of("buyer_LIKE","丙"));
+        var result = schema.parse(TableDraft.JSON.valueToTree(change));
+        assertEquals(List.of("paid_BEGIN"), result.get("remove"));
+        assertEquals(Map.of("buyer_LIKE","丙"), ((Map<?,?>)result.get("plan")).get("filters"));
+        var legacy = new AssistantSchema(BusinessList.class, PREVIOUS);
+        assertThrows(ServiceException.class, () -> legacy.parse(TableDraft.JSON.valueToTree(remove)));
+        for (var invalid : List.of(
+                Map.of("intent","filter","remove",List.of("issued_END")),
+                Map.of("intent","filter","remove",List.of("tenantId_EQ")),
+                Map.of("intent","filter","remove",List.of("buyer_LIKE","buyer_LIKE")),
+                Map.of("intent","filter","remove",List.of("paid_BEGIN"),"filters",Map.of("paid_BEGIN","5")),
+                Map.of("intent","filter","append",List.of("paid_BEGIN"),"filters",Map.of("paid_BEGIN","5")),
+                Map.of("intent","filter","append",List.of("buyer_LIKE"),"filters",Map.of("paid_END","5")),
+                Map.of("intent","filter","filters",Map.of("issued_END","2026-12-31")),
+                Map.of("intent","filter","filters",Map.of("buyer_LIKE","乙"),"sql","x"),
+                Map.of("intent","analyze","metric","count","group","buyer","chart","bar","remove",List.of("issued_END")),
+                Map.of("intent","analyze","metric","avg.paid","group","buyer","chart","bar","remove",List.of("buyer_LIKE"))))
+            assertThrows(ServiceException.class, () -> schema.parse(TableDraft.JSON.valueToTree(invalid)));
     }
 }
