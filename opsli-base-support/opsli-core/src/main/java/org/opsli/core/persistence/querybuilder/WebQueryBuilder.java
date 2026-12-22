@@ -121,7 +121,10 @@ public class WebQueryBuilder<T extends BaseEntity> implements QueryBuilder<T>{
     @Override
     public QueryWrapper<T> build() {
         QueryWrapper<T> queryWrapper = parameterMap != null
-                && (parameterMap.containsKey("statsGroup") || parameterMap.containsKey("statsKey"))
+                && (parameterMap.containsKey("statsGroup") || parameterMap.containsKey("statsKey")
+                    || parameterMap.containsKey("statsMetric") || parameterMap.containsKey("statsGrain")
+                    || parameterMap.containsKey("statsWindow") || parameterMap.containsKey("statsCompare")
+                    || PivotTable.requested(parameterMap))
                 ? new ListStatistics<>(entityClazz, parameterMap, currentHandler()) : new QueryWrapper<>();
         return this.createQueryWrapper(queryWrapper);
     }

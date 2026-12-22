@@ -19,12 +19,16 @@ final class ReactTemplate {
         resource(kv, data, false);
         List<String> declarations = kv.getAs("tableDeclarations");
         List<String> imports = kv.getAs("importFields");
+        List<String> metrics = kv.getAs("tableMetrics");
         if (declarations.isEmpty() && imports.isEmpty()) return;
         String suffix = "/" + data.getModel().getTableHumpName() + "RestController.java";
         for (int i = 0; i < files.size(); i++) {
             var file = files.get(i);
             if (!file.path().endsWith(suffix) || !file.content().contains("@ApiRestController(")) continue;
-            String annotation = declarations.isEmpty() ? "" : "@org.opsli.common.annotation.SmartTable(value = {\"" + String.join("\", \"", declarations) + "\"}, ai = true)\n";
+            String metricAttribute = metrics.isEmpty() ? "" : ", metrics = {\"" + String.join("\", \"", metrics) + "\"}";
+            List<String> meanings = kv.getAs("tableMeanings");
+            if (!meanings.isEmpty()) metricAttribute += ", meanings = {" + String.join(", ", meanings) + "}";
+            String annotation = declarations.isEmpty() ? "" : "@org.opsli.common.annotation.SmartTable(value = {\"" + String.join("\", \"", declarations) + "\"}, ai = true" + metricAttribute + ")\n";
             if (!imports.isEmpty()) {
                 annotation += "@org.opsli.common.annotation.SmartImport({\"" + String.join("\", \"", imports) + "\"})\n";
             }
@@ -60,6 +64,8 @@ final class ReactTemplate {
         List<Map<String, Object>> fields = new ArrayList<>();
         Map<String, String> declarations = new LinkedHashMap<>();
         List<String> imports = new ArrayList<>();
+        List<String> metrics = new ArrayList<>();
+        List<String> meanings = new ArrayList<>();
         List<String> columns = new ArrayList<>();
         StringBuilder model = new StringBuilder("export interface Entity {\n  id?: string\n  version?: number\n");
         Set<String> seen = new HashSet<>(List.of("id", "version"));
@@ -113,6 +119,24 @@ final class ReactTemplate {
                 if (FilterSchema.supported(key, col.getQueryType(), type, dict)
                         && !label.matches(".*(密码|口令|密钥|令牌|凭证|身份证|租户).*")) {
                     if (!label.matches("[\\p{IsHan}a-zA-Z0-9_ ()（）-]{1,64}")) label = key;
+                    // 仅对列表声明中的普通业务字段提供基础聚合，不推断业务口径或展开子表。
+                    if (!"1".equals(col.getIzPk()) && !key.matches(".*(?:Id|ID|_id|Code|No)$")
+                            && !key.matches("(?i).*(phone|mobile|email|salary|bank|identity|cardNumber).*")
+                            && !label.matches(".*(手机|电话|邮箱|薪资|工资|银行卡|证件|编号|编码).*")) {
+                        boolean numeric = ("number".equals(type) || "integer".equals(type))
+                                && !"select".equals(kind) && dict.isBlank();
+                        if (numeric) {
+                            metrics.add(key + ":sum:" + label + "合计");
+                            meanings.add("@org.opsli.common.annotation.SmartTable.Meaning(metric = \"sum." + key
+                                    + "\", aliases = {\"总" + label + "\", \"" + label + "总计\"}, description = \"按可见记录的"
+                                    + label + "求和，空值不计\")");
+                            metrics.add(key + ":avg:" + label + "平均值");
+                            metrics.add(key + ":min:" + label + "最小值");
+                            metrics.add(key + ":max:" + label + "最大值");
+                        } else if ("text".equals(type) || "select".equals(kind)) {
+                            metrics.add(key + ":distinct:" + label + "去重数");
+                        }
+                    }
                     declarations.put(key, String.join(":", key, col.getQueryType(), type, label)
                             + ("select".equals(type) ? ":" + dict : ""));
                 }
@@ -139,6 +163,8 @@ final class ReactTemplate {
         if (!imports.isEmpty() && TenantTemplate.REACT.contains(Objects.toString(data.getTemplateId(), ""))) {
             resource.put("smartImport", true);
         }
+        kv.set("tableMeanings", declarations.isEmpty() ? List.of() : List.copyOf(meanings));
+        kv.set("tableMetrics", declarations.isEmpty() ? List.of() : List.copyOf(metrics));
         kv.set("tableDeclarations", List.copyOf(declarations.values()));
         if (!declarations.isEmpty() && TenantTemplate.REACT.contains(Objects.toString(data.getTemplateId(), ""))) {
             resource.put("smartTable", List.copyOf(declarations.keySet()));

@@ -32,7 +32,8 @@ import java.util.Optional;
  */
 @Tag(name = "测试类")
 @Slf4j
-@org.opsli.common.annotation.SmartTable(value = {"name:LIKE:text:名称", "type:EQ:select:类型:test_type"}, ai = true)
+@org.opsli.common.annotation.SmartTable(value = {"name:LIKE:text:名称", "type:EQ:select:类型:test_type"}, ai = true,
+        metrics = {"type:distinct:类型数", "name:distinct:不同名称数"})
 @ApiRestController("/{ver}/test")
 public class TestRestController extends BaseRestController<TestEntity, TestModel, ITestService>
         implements TestRestApi {

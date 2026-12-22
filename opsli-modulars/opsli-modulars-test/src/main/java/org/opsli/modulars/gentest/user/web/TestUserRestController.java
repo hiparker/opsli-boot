@@ -48,7 +48,11 @@ import java.util.Optional;
 @Tag(name = TestUserRestApi.TITLE)
 @Slf4j
 @org.opsli.common.annotation.SmartTable(value = {"name:LIKE:text:姓名", "money:RANGE:number:金额",
-        "age:EQ:integer:年龄", "birth:RANGE:date:生日"}, ai = true)
+        "age:EQ:integer:年龄", "birth:RANGE:date:生日"}, ai = true,
+        meanings = @org.opsli.common.annotation.SmartTable.Meaning(metric = "sum.money",
+                aliases = {"总金额", "金额总计"}, description = "按可见记录的金额求和，同名记录分别计入，空金额不计"),
+        metrics = {"money:sum:金额合计", "money:avg:平均金额", "money:min:最低金额", "money:max:最高金额",
+                "age:avg:平均年龄", "name:distinct:不同姓名数"})
 @ApiRestController("/{ver}/gentest/user")
 public class TestUserRestController extends BaseRestController<TestUser, TestUserModel, ITestUserService>
         implements TestUserRestApi {
