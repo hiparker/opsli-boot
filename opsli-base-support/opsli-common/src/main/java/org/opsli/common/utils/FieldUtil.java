@@ -21,6 +21,7 @@ import java.io.Serializable;
 import java.lang.invoke.SerializedLambda;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.Locale;
 import java.util.function.Function;
 
 /**
@@ -76,7 +77,7 @@ public final class FieldUtil {
                 }
             }
         }
-        return sb.toString().toLowerCase();
+        return sb.toString().toLowerCase(Locale.ROOT);
     }
 
     /**
